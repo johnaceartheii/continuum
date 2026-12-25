@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { StarSystem, CelestialBodyData, BodyType, Biome, GalaxyGraph } from '../galaxy/GalaxyGraph';
 import { AsteroidField } from '../mining/AsteroidField';
+import { makePanelTexture } from '../render/ProceduralTextures';
 
 interface BodyMesh {
   data: CelestialBodyData;
@@ -282,13 +283,16 @@ export class StarSystemRenderer {
   private createStationMesh(station: { radius: number; type: string }): THREE.Group {
     const g = new THREE.Group();
     const r = station.radius;
+    const panelTex = makePanelTexture(0x8899aa, 23);
+    panelTex.repeat.set(4, 2);
 
     // Main habitat ring
     const ringGeo = new THREE.TorusGeometry(r, r * 0.15, 16, 32);
     const ringMat = new THREE.MeshStandardMaterial({
-      color: 0x8899aa,
+      color: 0xffffff,
+      map: panelTex,
       metalness: 0.8,
-      roughness: 0.3,
+      roughness: 0.35,
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = Math.PI / 2;
@@ -297,7 +301,8 @@ export class StarSystemRenderer {
     // Central spindle
     const spindleGeo = new THREE.CylinderGeometry(r * 0.2, r * 0.3, r * 2.5, 8);
     const spindleMat = new THREE.MeshStandardMaterial({
-      color: 0x667788,
+      color: 0xffffff,
+      map: panelTex,
       metalness: 0.7,
       roughness: 0.4,
     });

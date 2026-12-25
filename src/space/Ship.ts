@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Input } from '../core/Input';
+import { makePanelTexture } from '../render/ProceduralTextures';
 
 export class Ship {
   private object: THREE.Object3D;
@@ -34,14 +35,17 @@ export class Ship {
   private createShipMesh(): void {
     // Simple ship representation - a cone with wings
     const group = new THREE.Group();
+    const panelTex = makePanelTexture(0x8899aa, 11);
+    panelTex.repeat.set(2, 2);
 
     // Hull (cone pointing forward = -Z)
     const hullGeo = new THREE.ConeGeometry(2, 8, 8);
     hullGeo.rotateX(-Math.PI / 2);
     const hullMat = new THREE.MeshStandardMaterial({
-      color: 0x8899aa,
+      color: 0xffffff,
+      map: panelTex,
       metalness: 0.7,
-      roughness: 0.3,
+      roughness: 0.35,
     });
     const hull = new THREE.Mesh(hullGeo, hullMat);
     group.add(hull);
@@ -62,7 +66,8 @@ export class Ship {
     // Wings
     const wingGeo = new THREE.BoxGeometry(6, 0.3, 2);
     const wingMat = new THREE.MeshStandardMaterial({
-      color: 0x667788,
+      color: 0xffffff,
+      map: panelTex,
       metalness: 0.6,
       roughness: 0.4,
     });
@@ -308,6 +313,10 @@ export class Ship {
 
   getBoostFuel(): number {
     return this.boostFuel;
+  }
+
+  isBoosting(): boolean {
+    return this.boosting;
   }
 
   setPosition(pos: THREE.Vector3): void {

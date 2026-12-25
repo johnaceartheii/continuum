@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Input } from './Input';
 import { SaveSystem } from './Save';
 import { GalaxyGraph, StarSystem, CelestialBodyData, BodyType, Biome, StationData, hashString } from '../galaxy/GalaxyGraph';
@@ -16,6 +17,7 @@ import { CommodityCategory } from '../economy/Commodities';
 import { StationUI } from '../ui/StationUI';
 import { MiningSystem } from '../mining/MiningSystem';
 import { Asteroid } from '../mining/Asteroid';
+import { AudioSystem } from '../audio/AudioSystem';
 
 type GameMode = 'flight' | 'map' | 'ftl_charge' | 'ftl_jump' | 'surface' | 'docked';
 
@@ -40,6 +42,12 @@ export class Game {
   private miningTarget: Asteroid | null = null;
   private hasMined = false;
   private tutorialMiningSeen = false;
+  private audio = new AudioSystem();
+
+  // Retro render scale (PS3/X360-era softness). The composer renders at
+  // scale × CSS resolution and the final OutputPass upscales to the canvas.
+  private renderScale = 0.75;
+  private static RENDER_SCALES = [1, 0.75, 0.5];
 
   private mode: GameMode = 'flight';
   private currentSystem: StarSystem;
@@ -60,11 +68,11 @@ export class Game {
   constructor(container: HTMLElement) {
     // Renderer
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.setPixelRatio(1);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.2;
     container.appendChild(this.renderer.domElement);
+    this.applyRenderSize();
 
     // Scene
     this.scene = new THREE.Scene();
@@ -81,7 +89,8 @@ export class Game {
     // default XYZ order, yawing while pitched tilts/snaps the horizon.
     this.camera.rotation.order = 'YXZ';
 
-    // Post-processing: bloom for glow on stars, engines, station lights
+    // Post-processing: bloom for glow, then OutputPass for correct tone
+    // mapping + sRGB conversion (and full-screen upscale from render scale).
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const bloom = new UnrealBloomPass(
@@ -91,7 +100,8 @@ export class Game {
       0.7,  // threshold — bright emissives (stars, engines, lights) bloom
     );
     this.composer.addPass(bloom);
-    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.composer.addPass(new OutputPass());
+    this.applyRenderSize();
 
     // Core systems
     this.input = new Input(this.renderer.domElement);
@@ -99,11 +109,14 @@ export class Game {
     this.galaxy = new GalaxyGraph(1337);
     this.systemRenderer = new StarSystemRenderer(this.scene, this.galaxy);
     this.ship = new Ship(this.scene);
-    this.planetSurface = new PlanetSurface(this.scene);
+    this.planetSurface = new PlanetSurface(this.scene, this.audio);
     this.trader = new Trader(1000, 100);
     this.stationUI = new StationUI(this.trader, {
       onUndock: () => this.undock(),
-      onTrade: (msg) => this.hud.showMessage(msg),
+      onTrade: (msg) => {
+        this.hud.showMessage(msg);
+        this.audio.click();
+      },
     });
     this.miningSystem = new MiningSystem(this.scene);
 
@@ -124,6 +137,8 @@ export class Game {
     // Events
     window.addEventListener('resize', () => this.onResize());
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
+    // AudioContext requires a user gesture to start
+    this.renderer.domElement.addEventListener('click', () => this.audio.ensureStarted());
 
     // Hide loading screen
     const loading = document.getElementById('loading');
@@ -169,14 +184,36 @@ export class Game {
     this.hud.showMessage('Save loaded', 2000);
   }
 
+  private applyRenderSize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h);
+    // Composer renders at reduced resolution; OutputPass upscales to canvas.
+    this.composer?.setSize(Math.floor(w * this.renderScale), Math.floor(h * this.renderScale));
+  }
+
+  private cycleRenderScale(): void {
+    const current = Game.RENDER_SCALES.indexOf(this.renderScale);
+    this.renderScale = Game.RENDER_SCALES[(current + 1) % Game.RENDER_SCALES.length];
+    this.applyRenderSize();
+    this.hud.showMessage(`Render scale: ${Math.round(this.renderScale * 100)}%`);
+  }
+
   private onResize(): void {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.applyRenderSize();
   }
 
   private onKeyDown(e: KeyboardEvent): void {
+    this.audio.ensureStarted();
+    if (e.code === 'KeyV') {
+      this.cycleRenderScale();
+    }
+    if (e.code === 'KeyN') {
+      const muted = this.audio.toggleMute();
+      this.hud.showMessage(muted ? 'Sound muted' : 'Sound on');
+    }
     if (e.code === 'KeyM' || e.code === 'Escape') {
       if (this.mode === 'flight') {
         this.openMap();
@@ -209,6 +246,7 @@ export class Game {
   private updateMining(deltaTime: number): void {
     if (this.mode !== 'flight') {
       this.miningSystem.setMining(false);
+      this.audio.setMining(false);
       this.miningTarget = null;
       this.hud.hideMiningTarget();
       return;
@@ -231,6 +269,7 @@ export class Game {
     // Hold X to mine
     const wantsMining = this.input.isKeyDown('KeyX');
     this.miningSystem.setMining(wantsMining && this.miningTarget !== null);
+    this.audio.setMining(this.miningSystem.isMiningActive());
 
     // Update mining HUD
     if (this.miningTarget) {
@@ -297,6 +336,7 @@ export class Game {
 
     this.stationUI.show(market, this.dockedStation.name, this.currentSystem.name);
     this.hud.showMessage(`Docked at ${this.dockedStation.name}`);
+    this.audio.thump();
 
     // First dock after mining: show trading tutorial
     if (this.hasMined && !this.tutorialMiningSeen) {
@@ -314,6 +354,7 @@ export class Game {
     this.hud.showMessage(`Undocked from ${this.dockedStation?.name ?? 'station'}`);
     this.dockedStation = null;
     this.hud.setCredits(this.trader.getCredits());
+    this.audio.thump();
   }
 
   private tryLand(): void {
@@ -414,6 +455,7 @@ export class Game {
     this.ftlChargeProgress = 0;
     this.hud.setFTL('CHARGING', 0);
     this.hud.showMessage(`FTL charge initiated → ${this.ftlTargetSystem.name}`);
+    this.audio.ftlCharge(this.ftlChargeTime);
   }
 
   private updateFTL(deltaTime: number): void {
@@ -428,6 +470,7 @@ export class Game {
         this.mode = 'ftl_jump';
         this.ftlJumpTimer = 0;
         this.hud.setFTL('JUMP');
+        this.audio.ftlJump(this.ftlJumpDuration);
       }
     } else if (this.mode === 'ftl_jump') {
       this.ftlJumpTimer += deltaTime;
@@ -534,6 +577,16 @@ export class Game {
     this.hud.setCredits(this.trader.getCredits());
   }
 
+  private updateEngineAudio(): void {
+    if (this.mode === 'flight') {
+      const throttle = this.input.isKeyDown('Space') ? 1 : 0;
+      const speedRatio = Math.min(1, this.ship.getSpeed() / 500);
+      this.audio.setEngine(throttle, this.ship.isBoosting(), speedRatio);
+    } else {
+      this.audio.setEngine(0, false, 0);
+    }
+  }
+
   private saveGame(): void {
     const pos = this.ship.getPosition();
     const rot = this.ship.getObject().rotation;
@@ -576,6 +629,7 @@ export class Game {
     this.updateFTL(deltaTime);
     this.updateCamera(deltaTime);
     this.updateHUD();
+    this.updateEngineAudio();
 
     if (this.mode === 'map') {
       this.galaxyMap.draw();
