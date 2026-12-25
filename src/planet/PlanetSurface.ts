@@ -1,32 +1,34 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Input } from '../core/Input';
 import { Biome } from '../galaxy/GalaxyGraph';
 
 export class PlanetSurface {
   private group = new THREE.Group();
-  private terrainMesh?: THREE.Mesh;
+  private planetMesh?: THREE.Mesh;
   private playerObject: THREE.Object3D;
   private velocity = new THREE.Vector3();
   private onGround = false;
+  private lastTangentForward = new THREE.Vector3(0, 0, -1);
 
   // Player params
   private walkSpeed = 10;
-  private jumpSpeed = 8;
-  private gravity = -20;
+  private jumpSpeed = 14;
+  private gravity = 20;
   private eyeHeight = 1.7;
 
   // Jetpack
   private jetpackFuel = 100;
 
-  // Terrain params
-  private terrainSize = 2000;
-  private terrainSegments = 256;
+  // Planet params
+  private planetRadius = 400;
+  private terrainAmplitude = 35;
   private seaLevel = 0;
-  private currentBiome: Biome = Biome.Barren;
+  private sphereDetail = 6;
+  private seedOffset = 0;
 
   constructor(private scene: THREE.Scene) {
     this.playerObject = new THREE.Object3D();
-    this.playerObject.position.set(0, 10, 0);
     scene.add(this.playerObject);
 
     // Player avatar marker (created once; loadPlanet must not re-add it)
@@ -37,48 +39,40 @@ export class PlanetSurface {
     this.playerObject.add(playerMesh);
   }
 
-  loadPlanet(biome: Biome, seed: number): void {
+  loadPlanet(biome: Biome, seed: number, radius = 400): void {
     this.clear();
-    this.currentBiome = biome;
+    this.planetRadius = radius;
+    this.seedOffset = seed % 10000;
 
-    // Generate terrain
-    const geometry = new THREE.PlaneGeometry(
-      this.terrainSize,
-      this.terrainSize,
-      this.terrainSegments,
-      this.terrainSegments,
+    // Spherical terrain: an icosahedron sphere whose vertices are displaced
+    // along their normal by fractal noise sampled at the vertex direction.
+    // Noise is a pure function of direction, so it is seamless across the
+    // whole planet with no edges — the same approach as reference generators
+    // (e.g. dgreenheck/threejs-procedural-planets), but evaluated on the CPU
+    // so collision queries can use the exact same height function.
+    let geometry: THREE.BufferGeometry = new THREE.IcosahedronGeometry(
+      this.planetRadius,
+      this.sphereDetail,
     );
-    geometry.rotateX(-Math.PI / 2);
+    geometry = mergeVertices(geometry);
 
     const positions = geometry.attributes.position as THREE.BufferAttribute;
-    const seedOffset = seed % 10000;
-
-    // Generate height map using layered, centereds noise.
-    // Each octave is remapped from [0,1] to [-1,1] so terrain has both
-    // hills and valleys (negative heights) — required for oceans.
-    const heights = new Float32Array(positions.count);
-    for (let i = 0; i < positions.count; i++) {
-      const x = positions.getX(i);
-      const z = positions.getZ(i);
-      const height = (this.noise2D(x * 0.004 + seedOffset, z * 0.004 + seedOffset) - 0.5) * 2 * 45
-        + (this.noise2D(x * 0.015 + seedOffset, z * 0.015 + seedOffset) - 0.5) * 2 * 18
-        + (this.noise2D(x * 0.05 + seedOffset, z * 0.05 + seedOffset) - 0.5) * 2 * 6;
-      heights[i] = height;
-      positions.setY(i, height);
-    }
-    geometry.computeVertexNormals();
-
-    // Vertex colors based on biome and height
     const colors = new Float32Array(positions.count * 3);
     const color = new THREE.Color();
+    const dir = new THREE.Vector3();
+
     for (let i = 0; i < positions.count; i++) {
-      const height = heights[i];
-      this.biomeColor(biome, height, color);
+      dir.set(positions.getX(i), positions.getY(i), positions.getZ(i)).normalize();
+      const h = this.terrainHeightAt(dir);
+      const r = this.planetRadius + h;
+      positions.setXYZ(i, dir.x * r, dir.y * r, dir.z * r);
+      this.biomeColor(biome, h, color);
       colors[i * 3] = color.r;
       colors[i * 3 + 1] = color.g;
       colors[i * 3 + 2] = color.b;
     }
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
 
     const material = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -86,13 +80,12 @@ export class PlanetSurface {
       metalness: 0.1,
     });
 
-    this.terrainMesh = new THREE.Mesh(geometry, material);
-    this.group.add(this.terrainMesh);
+    this.planetMesh = new THREE.Mesh(geometry, material);
+    this.group.add(this.planetMesh);
 
-    // Ocean worlds get a water plane at sea level
+    // Ocean worlds get a water sphere at sea level
     if (biome === Biome.Ocean) {
-      const waterGeo = new THREE.PlaneGeometry(this.terrainSize, this.terrainSize);
-      waterGeo.rotateX(-Math.PI / 2);
+      const waterGeo = new THREE.SphereGeometry(this.planetRadius + this.seaLevel, 48, 32);
       const waterMat = new THREE.MeshStandardMaterial({
         color: 0x1a4a8a,
         transparent: true,
@@ -101,12 +94,10 @@ export class PlanetSurface {
         metalness: 0.4,
         side: THREE.DoubleSide,
       });
-      const water = new THREE.Mesh(waterGeo, waterMat);
-      water.position.y = this.seaLevel;
-      this.group.add(water);
+      this.group.add(new THREE.Mesh(waterGeo, waterMat));
     }
 
-    // Sky
+    // Sky centered on the planet
     this.createSky(biome);
 
     // Lighting
@@ -117,84 +108,106 @@ export class PlanetSurface {
     const ambient = new THREE.AmbientLight(0x404060, 0.5);
     this.group.add(ambient);
 
-    // Spawn on dry land near the center: scan outward for a spot above
-    // sea level, falling back to the highest point if the center is all water.
-    const spawn = this.findSpawnPoint(heights);
-    this.playerObject.position.set(spawn.x, spawn.y + 5, spawn.z);
+    // Spawn on dry land
+    const spawnDir = this.findSpawnDirection();
+    const spawnH = this.terrainHeightAt(spawnDir);
+    this.playerObject.position
+      .copy(spawnDir)
+      .multiplyScalar(this.planetRadius + spawnH);
     this.velocity.set(0, 0, 0);
+    this.onGround = true;
 
     this.scene.add(this.group);
   }
 
-  // Find a spawn point near the center with terrain above sea level.
-  private findSpawnPoint(heights: Float32Array): { x: number; z: number; y: number } {
-    const segments = this.terrainSegments;
-    const size = this.terrainSize;
-    const isOcean = this.currentBiome === Biome.Ocean;
-    const minHeight = isOcean ? this.seaLevel + 2 : -Infinity;
+  // === Noise (3D value noise, Math.imul hash for correct 32-bit mixing) ===
 
-    let best = { x: 0, z: 0, y: -Infinity };
-    let bestDist = Infinity;
-
-    for (let gz = 0; gz <= segments; gz++) {
-      for (let gx = 0; gx <= segments; gx++) {
-        const h = heights[gz * (segments + 1) + gx];
-        if (h < minHeight) continue;
-        const x = (gx / segments) * size - size / 2;
-        const z = (gz / segments) * size - size / 2;
-        const dist = x * x + z * z; // prefer points near center
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = { x, z, y: h };
-        }
-      }
-    }
-
-    if (bestDist === Infinity) {
-      // No dry land found — spawn at the highest point
-      for (let gz = 0; gz <= segments; gz++) {
-        for (let gx = 0; gx <= segments; gx++) {
-          const h = heights[gz * (segments + 1) + gx];
-          if (h > best.y) {
-            best = {
-              x: (gx / segments) * size - size / 2,
-              z: (gz / segments) * size - size / 2,
-              y: h,
-            };
-          }
-        }
-      }
-    }
-
-    return best;
-  }
-
-  private noise2D(x: number, z: number): number {
+  private noise3D(x: number, y: number, z: number): number {
     const xi = Math.floor(x);
+    const yi = Math.floor(y);
     const zi = Math.floor(z);
     const xf = x - xi;
+    const yf = y - yi;
     const zf = z - zi;
 
-    const hash = (hx: number, hz: number) => {
-      // Math.imul keeps 32-bit integer semantics — plain * overflows
-      // double precision and biases the noise output.
-      let h = (Math.imul(hx, 374761393) + Math.imul(hz, 668265263)) | 0;
+    const hash = (hx: number, hy: number, hz: number) => {
+      let h = (Math.imul(hx, 374761393) + Math.imul(hy, 668265263) + Math.imul(hz, 1440662683)) | 0;
       h = Math.imul(h ^ (h >>> 13), 1274126177);
       h = h ^ (h >>> 16);
       return (h >>> 0) / 4294967296;
     };
 
-    const v00 = hash(xi, zi);
-    const v10 = hash(xi + 1, zi);
-    const v01 = hash(xi, zi + 1);
-    const v11 = hash(xi + 1, zi + 1);
+    const c000 = hash(xi, yi, zi);
+    const c100 = hash(xi + 1, yi, zi);
+    const c010 = hash(xi, yi + 1, zi);
+    const c110 = hash(xi + 1, yi + 1, zi);
+    const c001 = hash(xi, yi, zi + 1);
+    const c101 = hash(xi + 1, yi, zi + 1);
+    const c011 = hash(xi, yi + 1, zi + 1);
+    const c111 = hash(xi + 1, yi + 1, zi + 1);
 
     const sx = xf * xf * (3 - 2 * xf);
+    const sy = yf * yf * (3 - 2 * yf);
     const sz = zf * zf * (3 - 2 * zf);
 
-    const v0 = v00 + (v10 - v00) * sx;
-    const v1 = v01 + (v11 - v01) * sx;
-    return v0 + (v1 - v0) * sz;
+    const x00 = c000 + (c100 - c000) * sx;
+    const x10 = c010 + (c110 - c010) * sx;
+    const x01 = c001 + (c101 - c001) * sx;
+    const x11 = c011 + (c111 - c011) * sx;
+    const y0 = x00 + (x10 - x00) * sy;
+    const y1 = x01 + (x11 - x01) * sy;
+    return y0 + (y1 - y0) * sz;
+  }
+
+  // Fractal terrain height at a unit direction, in world units relative to
+  // the base radius. Shared by mesh displacement and player collision so
+  // the visual surface and the walkable surface always match.
+  terrainHeightAt(dir: THREE.Vector3): number {
+    const s = this.seedOffset;
+    let amp = 1;
+    let freq = 2.0;
+    let sum = 0;
+    let maxAmp = 0;
+    for (let o = 0; o < 4; o++) {
+      sum += amp * (this.noise3D(dir.x * freq + s, dir.y * freq + s, dir.z * freq + s) * 2 - 1);
+      maxAmp += amp;
+      amp *= 0.5;
+      freq *= 2.1;
+    }
+    return (sum / maxAmp) * this.terrainAmplitude;
+  }
+
+  // Pick a spawn direction on dry land (above sea level), falling back to
+  // the highest point if the whole planet is water.
+  private findSpawnDirection(): THREE.Vector3 {
+    const N = 512;
+    let best: THREE.Vector3 | null = null;
+    let bestHeight = -Infinity;
+    const dir = new THREE.Vector3();
+
+    for (let i = 0; i < N; i++) {
+      const y = 1 - (i / (N - 1)) * 2;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = i * 2.399963;
+      dir.set(Math.cos(theta) * r, y, Math.sin(theta) * r);
+      const h = this.terrainHeightAt(dir);
+      if (h > bestHeight) bestHeight = h;
+      if (h >= this.seaLevel + 2 && !best) {
+        best = dir.clone();
+      }
+    }
+
+    if (best) return best;
+    // All water: spawn at the highest point
+    for (let i = 0; i < N; i++) {
+      const y = 1 - (i / (N - 1)) * 2;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = i * 2.399963;
+      dir.set(Math.cos(theta) * r, y, Math.sin(theta) * r);
+      const h = this.terrainHeightAt(dir);
+      if (h >= bestHeight - 0.001) return dir.clone();
+    }
+    return new THREE.Vector3(0, 1, 0);
   }
 
   private biomeColor(biome: Biome, height: number, out: THREE.Color): void {
@@ -203,7 +216,7 @@ export class PlanetSurface {
     switch (biome) {
       case Biome.Ocean:
         if (height < this.seaLevel) {
-          // Seabed — the water plane provides the blue, not the terrain
+          // Seabed — the water sphere provides the blue, not the terrain
           out.setHSL(0.12, 0.35, 0.25 + normalizedHeight * 0.15);
         } else if (height < this.seaLevel + 5) {
           out.setHSL(0.15, 0.4, 0.7); // Beach
@@ -247,7 +260,7 @@ export class PlanetSurface {
     };
     const [top, bottom] = skyColors[biome] ?? skyColors[Biome.Barren];
 
-    const skyGeo = new THREE.SphereGeometry(1500, 32, 16);
+    const skyGeo = new THREE.SphereGeometry(this.planetRadius * 4, 32, 16);
     const skyMat = new THREE.ShaderMaterial({
       uniforms: {
         topColor: { value: new THREE.Color(top) },
@@ -280,122 +293,105 @@ export class PlanetSurface {
     this.group.add(sky);
   }
 
-  getHeightAt(x: number, z: number): number {
-    if (!this.terrainMesh) return 0;
-    const geometry = this.terrainMesh.geometry;
-    const positions = geometry.attributes.position as THREE.BufferAttribute;
-    const segments = this.terrainSegments;
-    const size = this.terrainSize;
-
-    const gridX = ((x + size / 2) / size) * segments;
-    const gridZ = ((z + size / 2) / size) * segments;
-
-    const x0 = Math.max(0, Math.min(segments - 1, Math.floor(gridX)));
-    const z0 = Math.max(0, Math.min(segments - 1, Math.floor(gridZ)));
-    const x1 = Math.min(x0 + 1, segments);
-    const z1 = Math.min(z0 + 1, segments);
-
-    const tx = Math.max(0, Math.min(1, gridX - x0));
-    const tz = Math.max(0, Math.min(1, gridZ - z0));
-
-    const idx = (gx: number, gz: number) => gz * (segments + 1) + gx;
-
-    const h00 = positions.getY(idx(x0, z0));
-    const h10 = positions.getY(idx(x1, z0));
-    const h01 = positions.getY(idx(x0, z1));
-    const h11 = positions.getY(idx(x1, z1));
-
-    const h0 = h00 + (h10 - h00) * tx;
-    const h1 = h01 + (h11 - h01) * tx;
-    return h0 + (h1 - h0) * tz;
-  }
-
   update(deltaTime: number, input: Input, camera: THREE.PerspectiveCamera): void {
-    // Movement direction relative to camera
-    const forward = new THREE.Vector3(0, 0, -1);
-    forward.applyQuaternion(camera.quaternion);
-    forward.y = 0;
-    forward.normalize();
+    const pos = this.playerObject.position;
+    const up = pos.clone().normalize(); // surface normal / local "down" is -up
 
-    const right = new THREE.Vector3(1, 0, 0);
-    right.applyQuaternion(camera.quaternion);
-    right.y = 0;
-    right.normalize();
-
-    const moveDirection = new THREE.Vector3();
-    if (input.isKeyDown('KeyW')) moveDirection.add(forward);
-    if (input.isKeyDown('KeyS')) moveDirection.sub(forward);
-    if (input.isKeyDown('KeyD')) moveDirection.add(right);
-    if (input.isKeyDown('KeyA')) moveDirection.sub(right);
-
-    if (moveDirection.lengthSq() > 0) {
-      moveDirection.normalize();
-      this.velocity.x = moveDirection.x * this.walkSpeed;
-      this.velocity.z = moveDirection.z * this.walkSpeed;
-    } else {
-      this.velocity.x *= 0.8;
-      this.velocity.z *= 0.8;
-    }
-
-    // Mouse look
+    // === Look: local-axis quaternion rotation (no Euler gimbal snapping) ===
     const mouseDelta = input.consumeMouseDelta();
     if (input.isPointerLocked()) {
       const sensitivity = 0.002;
-      camera.rotation.y -= mouseDelta.x * sensitivity;
-      camera.rotation.x -= mouseDelta.y * sensitivity;
-      camera.rotation.x = Math.max(-Math.PI / 2 + 0.1, Math.min(Math.PI / 2 - 0.1, camera.rotation.x));
+      if (mouseDelta.x !== 0) {
+        // Yaw around the surface normal in world space
+        camera.quaternion.premultiply(
+          new THREE.Quaternion().setFromAxisAngle(up, -mouseDelta.x * sensitivity),
+        );
+      }
+      if (mouseDelta.y !== 0) {
+        // Pitch around the camera's local right axis, clamped to ±85°
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+        const prev = camera.quaternion.clone();
+        camera.quaternion.multiply(
+          new THREE.Quaternion().setFromAxisAngle(right, -mouseDelta.y * sensitivity),
+        );
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        if (Math.abs(forward.dot(up)) > 0.996) camera.quaternion.copy(prev);
+      }
     }
 
-    // Jump / jetpack
-    const groundHeight = this.getHeightAt(
-      this.playerObject.position.x,
-      this.playerObject.position.z,
-    );
-    const feetY = this.playerObject.position.y - this.eyeHeight;
-    this.onGround = feetY <= groundHeight + 0.1;
+    // === Keep the horizon level: ease camera up toward the surface normal ===
+    const currentUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    const alignAxis = new THREE.Vector3().crossVectors(currentUp, up);
+    const alignAngle = currentUp.angleTo(up);
+    if (alignAxis.lengthSq() > 1e-8 && alignAngle > 1e-4) {
+      alignAxis.normalize();
+      camera.quaternion.premultiply(
+        new THREE.Quaternion().setFromAxisAngle(
+          alignAxis,
+          alignAngle * Math.min(1, deltaTime * 6),
+        ),
+      );
+    }
 
+    // === Movement on the local tangent plane ===
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    const tangentForward = forward.clone().addScaledVector(up, -forward.dot(up));
+    if (tangentForward.lengthSq() > 1e-6) {
+      tangentForward.normalize();
+      this.lastTangentForward.copy(tangentForward);
+    } else {
+      tangentForward.copy(this.lastTangentForward);
+    }
+    const right = new THREE.Vector3().crossVectors(tangentForward, up).normalize();
+
+    const move = new THREE.Vector3();
+    if (input.isKeyDown('KeyW')) move.add(tangentForward);
+    if (input.isKeyDown('KeyS')) move.sub(tangentForward);
+    if (input.isKeyDown('KeyD')) move.add(right);
+    if (input.isKeyDown('KeyA')) move.sub(right);
+
+    // Split velocity into radial and tangent components
+    const radialSpeed = this.velocity.dot(up);
+    const tangentVel = this.velocity.clone().addScaledVector(up, -radialSpeed);
+    if (move.lengthSq() > 0) {
+      tangentVel.copy(move.normalize().multiplyScalar(this.walkSpeed));
+    } else {
+      tangentVel.multiplyScalar(0.8);
+    }
+    this.velocity.copy(tangentVel).addScaledVector(up, radialSpeed);
+
+    // === Jump / jetpack / gravity (toward planet center) ===
     if (input.isKeyDown('Space')) {
       if (this.onGround) {
-        this.velocity.y = this.jumpSpeed;
+        this.velocity.addScaledVector(up, this.jumpSpeed);
         this.onGround = false;
       } else if (this.jetpackFuel > 0) {
-        this.velocity.y += 30 * deltaTime;
+        this.velocity.addScaledVector(up, 30 * deltaTime);
         this.jetpackFuel = Math.max(0, this.jetpackFuel - 20 * deltaTime);
       }
-    } else {
-      if (this.onGround) {
-        this.jetpackFuel = Math.min(100, this.jetpackFuel + 10 * deltaTime);
-      }
+    } else if (this.onGround) {
+      this.jetpackFuel = Math.min(100, this.jetpackFuel + 10 * deltaTime);
     }
+    this.velocity.addScaledVector(up, -this.gravity * deltaTime);
 
-    // Gravity
-    if (!this.onGround || this.velocity.y > 0) {
-      this.velocity.y += this.gravity * deltaTime;
-    } else {
-      this.velocity.y = 0;
-    }
+    // === Integrate and collide with the planet surface ===
+    pos.addScaledVector(this.velocity, deltaTime);
 
-    // Apply movement
-    this.playerObject.position.addScaledVector(this.velocity, deltaTime);
-
-    // Ground collision
-    const newGroundHeight = this.getHeightAt(
-      this.playerObject.position.x,
-      this.playerObject.position.z,
-    );
-    if (this.playerObject.position.y - this.eyeHeight < newGroundHeight) {
-      this.playerObject.position.y = newGroundHeight + this.eyeHeight;
-      this.velocity.y = 0;
+    const dir = pos.clone().normalize();
+    const groundRadius = this.planetRadius + this.terrainHeightAt(dir);
+    this.onGround = false;
+    if (pos.length() <= groundRadius) {
+      pos.copy(dir).multiplyScalar(groundRadius);
+      const radial = this.velocity.dot(dir);
+      if (radial < 0) this.velocity.addScaledVector(dir, -radial);
       this.onGround = true;
     }
 
-    // Terrain bounds
-    const halfSize = this.terrainSize / 2 - 10;
-    this.playerObject.position.x = Math.max(-halfSize, Math.min(halfSize, this.playerObject.position.x));
-    this.playerObject.position.z = Math.max(-halfSize, Math.min(halfSize, this.playerObject.position.z));
+    // Avatar stands upright relative to the surface
+    this.playerObject.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
 
-    // Update camera to first-person
-    camera.position.copy(this.playerObject.position);
+    // First-person camera
+    camera.position.copy(pos).addScaledVector(dir, this.eyeHeight);
   }
 
   getPlayerObject(): THREE.Object3D {
@@ -417,7 +413,7 @@ export class PlanetSurface {
       }
     });
     this.group.clear();
-    this.terrainMesh = undefined;
+    this.planetMesh = undefined;
   }
 
   dispose(): void {
