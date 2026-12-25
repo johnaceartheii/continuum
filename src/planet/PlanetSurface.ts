@@ -20,16 +20,26 @@ export class PlanetSurface {
 
   // Terrain params
   private terrainSize = 2000;
-  private terrainSegments = 128;
+  private terrainSegments = 256;
+  private seaLevel = 0;
+  private currentBiome: Biome = Biome.Barren;
 
   constructor(private scene: THREE.Scene) {
     this.playerObject = new THREE.Object3D();
     this.playerObject.position.set(0, 10, 0);
     scene.add(this.playerObject);
+
+    // Player avatar marker (created once; loadPlanet must not re-add it)
+    const playerGeo = new THREE.CapsuleGeometry(0.3, 1.2, 4, 8);
+    const playerMat = new THREE.MeshStandardMaterial({ color: 0x44aaff });
+    const playerMesh = new THREE.Mesh(playerGeo, playerMat);
+    playerMesh.position.y = 0.9;
+    this.playerObject.add(playerMesh);
   }
 
   loadPlanet(biome: Biome, seed: number): void {
     this.clear();
+    this.currentBiome = biome;
 
     // Generate terrain
     const geometry = new THREE.PlaneGeometry(
@@ -43,14 +53,16 @@ export class PlanetSurface {
     const positions = geometry.attributes.position as THREE.BufferAttribute;
     const seedOffset = seed % 10000;
 
-    // Generate height map using layered noise
+    // Generate height map using layered, centereds noise.
+    // Each octave is remapped from [0,1] to [-1,1] so terrain has both
+    // hills and valleys (negative heights) — required for oceans.
     const heights = new Float32Array(positions.count);
     for (let i = 0; i < positions.count; i++) {
       const x = positions.getX(i);
       const z = positions.getZ(i);
-      const height = this.noise2D(x * 0.005 + seedOffset, z * 0.005 + seedOffset) * 50
-        + this.noise2D(x * 0.02 + seedOffset, z * 0.02 + seedOffset) * 15
-        + this.noise2D(x * 0.08 + seedOffset, z * 0.08 + seedOffset) * 5;
+      const height = (this.noise2D(x * 0.004 + seedOffset, z * 0.004 + seedOffset) - 0.5) * 2 * 45
+        + (this.noise2D(x * 0.015 + seedOffset, z * 0.015 + seedOffset) - 0.5) * 2 * 18
+        + (this.noise2D(x * 0.05 + seedOffset, z * 0.05 + seedOffset) - 0.5) * 2 * 6;
       heights[i] = height;
       positions.setY(i, height);
     }
@@ -77,6 +89,23 @@ export class PlanetSurface {
     this.terrainMesh = new THREE.Mesh(geometry, material);
     this.group.add(this.terrainMesh);
 
+    // Ocean worlds get a water plane at sea level
+    if (biome === Biome.Ocean) {
+      const waterGeo = new THREE.PlaneGeometry(this.terrainSize, this.terrainSize);
+      waterGeo.rotateX(-Math.PI / 2);
+      const waterMat = new THREE.MeshStandardMaterial({
+        color: 0x1a4a8a,
+        transparent: true,
+        opacity: 0.75,
+        roughness: 0.15,
+        metalness: 0.4,
+        side: THREE.DoubleSide,
+      });
+      const water = new THREE.Mesh(waterGeo, waterMat);
+      water.position.y = this.seaLevel;
+      this.group.add(water);
+    }
+
     // Sky
     this.createSky(biome);
 
@@ -88,18 +117,56 @@ export class PlanetSurface {
     const ambient = new THREE.AmbientLight(0x404060, 0.5);
     this.group.add(ambient);
 
-    // Player avatar marker
-    const playerGeo = new THREE.CapsuleGeometry(0.3, 1.2, 4, 8);
-    const playerMat = new THREE.MeshStandardMaterial({ color: 0x44aaff });
-    const playerMesh = new THREE.Mesh(playerGeo, playerMat);
-    playerMesh.position.y = 0.9;
-    this.playerObject.add(playerMesh);
-
-    // Reset player position
-    this.playerObject.position.set(0, this.getHeightAt(0, 0) + 5, 0);
+    // Spawn on dry land near the center: scan outward for a spot above
+    // sea level, falling back to the highest point if the center is all water.
+    const spawn = this.findSpawnPoint(heights);
+    this.playerObject.position.set(spawn.x, spawn.y + 5, spawn.z);
     this.velocity.set(0, 0, 0);
 
     this.scene.add(this.group);
+  }
+
+  // Find a spawn point near the center with terrain above sea level.
+  private findSpawnPoint(heights: Float32Array): { x: number; z: number; y: number } {
+    const segments = this.terrainSegments;
+    const size = this.terrainSize;
+    const isOcean = this.currentBiome === Biome.Ocean;
+    const minHeight = isOcean ? this.seaLevel + 2 : -Infinity;
+
+    let best = { x: 0, z: 0, y: -Infinity };
+    let bestDist = Infinity;
+
+    for (let gz = 0; gz <= segments; gz++) {
+      for (let gx = 0; gx <= segments; gx++) {
+        const h = heights[gz * (segments + 1) + gx];
+        if (h < minHeight) continue;
+        const x = (gx / segments) * size - size / 2;
+        const z = (gz / segments) * size - size / 2;
+        const dist = x * x + z * z; // prefer points near center
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = { x, z, y: h };
+        }
+      }
+    }
+
+    if (bestDist === Infinity) {
+      // No dry land found — spawn at the highest point
+      for (let gz = 0; gz <= segments; gz++) {
+        for (let gx = 0; gx <= segments; gx++) {
+          const h = heights[gz * (segments + 1) + gx];
+          if (h > best.y) {
+            best = {
+              x: (gx / segments) * size - size / 2,
+              z: (gz / segments) * size - size / 2,
+              y: h,
+            };
+          }
+        }
+      }
+    }
+
+    return best;
   }
 
   private noise2D(x: number, z: number): number {
@@ -109,9 +176,12 @@ export class PlanetSurface {
     const zf = z - zi;
 
     const hash = (hx: number, hz: number) => {
-      let h = hx * 374761393 + hz * 668265263;
-      h = (h ^ (h >> 13)) * 1274126177;
-      return ((h ^ (h >> 16)) >>> 0) / 4294967296;
+      // Math.imul keeps 32-bit integer semantics — plain * overflows
+      // double precision and biases the noise output.
+      let h = (Math.imul(hx, 374761393) + Math.imul(hz, 668265263)) | 0;
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      h = h ^ (h >>> 16);
+      return (h >>> 0) / 4294967296;
     };
 
     const v00 = hash(xi, zi);
@@ -132,12 +202,13 @@ export class PlanetSurface {
 
     switch (biome) {
       case Biome.Ocean:
-        if (height < 0) {
-          out.setHSL(0.6, 0.7, 0.3 + normalizedHeight * 0.2);
-        } else if (height < 5) {
-          out.setHSL(0.15, 0.4, 0.7);
+        if (height < this.seaLevel) {
+          // Seabed — the water plane provides the blue, not the terrain
+          out.setHSL(0.12, 0.35, 0.25 + normalizedHeight * 0.15);
+        } else if (height < this.seaLevel + 5) {
+          out.setHSL(0.15, 0.4, 0.7); // Beach
         } else {
-          out.setHSL(0.3, 0.5, 0.3 + normalizedHeight * 0.3);
+          out.setHSL(0.3, 0.5, 0.3 + normalizedHeight * 0.3); // Grass/forest
         }
         break;
       case Biome.Desert:
