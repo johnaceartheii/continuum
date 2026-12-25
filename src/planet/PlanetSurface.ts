@@ -239,34 +239,34 @@ export class PlanetSurface {
       case Biome.Ocean:
         if (height < this.seaLevel) {
           // Seabed — the water sphere provides the blue, not the terrain
-          out.setHSL(0.12, 0.35, 0.25 + normalizedHeight * 0.15);
+          out.setHSL(0.12, 0.35, 0.25 + normalizedHeight * 0.15, THREE.SRGBColorSpace);
         } else if (height < this.seaLevel + 5) {
-          out.setHSL(0.15, 0.4, 0.7); // Beach
+          out.setHSL(0.15, 0.4, 0.7, THREE.SRGBColorSpace); // Beach
         } else {
-          out.setHSL(0.3, 0.5, 0.3 + normalizedHeight * 0.3); // Grass/forest
+          out.setHSL(0.3, 0.5, 0.3 + normalizedHeight * 0.3, THREE.SRGBColorSpace); // Grass/forest
         }
         break;
       case Biome.Desert:
-        out.setHSL(0.1, 0.6, 0.5 + normalizedHeight * 0.3);
+        out.setHSL(0.1, 0.6, 0.5 + normalizedHeight * 0.3, THREE.SRGBColorSpace);
         break;
       case Biome.Tundra:
         if (height < 10) {
-          out.setHSL(0.6, 0.3, 0.8);
+          out.setHSL(0.6, 0.3, 0.8, THREE.SRGBColorSpace);
         } else {
-          out.setHSL(0.25, 0.2, 0.4);
+          out.setHSL(0.25, 0.2, 0.4, THREE.SRGBColorSpace);
         }
         break;
       case Biome.Volcanic:
-        out.setHSL(0.02, 0.8, 0.2 + normalizedHeight * 0.2);
+        out.setHSL(0.02, 0.8, 0.2 + normalizedHeight * 0.2, THREE.SRGBColorSpace);
         break;
       case Biome.Tropical:
-        out.setHSL(0.35, 0.6, 0.3 + normalizedHeight * 0.4);
+        out.setHSL(0.35, 0.6, 0.3 + normalizedHeight * 0.4, THREE.SRGBColorSpace);
         break;
       case Biome.Toxic:
-        out.setHSL(0.25, 0.7, 0.3 + normalizedHeight * 0.2);
+        out.setHSL(0.25, 0.7, 0.3 + normalizedHeight * 0.2, THREE.SRGBColorSpace);
         break;
       default:
-        out.setHSL(0.08, 0.2, 0.4 + normalizedHeight * 0.3);
+        out.setHSL(0.08, 0.2, 0.4 + normalizedHeight * 0.3, THREE.SRGBColorSpace);
     }
   }
 
@@ -277,13 +277,13 @@ export class PlanetSurface {
 
   private createSky(biome: Biome): void {
     const skyColors: Record<Biome, { top: number; horizon: number; ground: number; sun: number }> = {
-      [Biome.Ocean]: { top: 0x2a6fbc, horizon: 0xbdd7ee, ground: 0x8fa8bc, sun: 0xfff4e0 },
-      [Biome.Desert]: { top: 0x3d7ab8, horizon: 0xe8d3a0, ground: 0xc9a86a, sun: 0xfff0d0 },
-      [Biome.Tundra]: { top: 0x5a86b8, horizon: 0xdde8f2, ground: 0xb8c4d0, sun: 0xfff8ec },
-      [Biome.Volcanic]: { top: 0x2a1a1a, horizon: 0x8a3a1a, ground: 0x4a2010, sun: 0xffaa66 },
-      [Biome.Tropical]: { top: 0x1f8fd0, horizon: 0xcde8f0, ground: 0x9ab8a0, sun: 0xfff8e0 },
-      [Biome.Toxic]: { top: 0x3a6a2a, horizon: 0xb8d87a, ground: 0x7a9a4a, sun: 0xf0ffd0 },
-      [Biome.Barren]: { top: 0x4a5a70, horizon: 0xa8b0b8, ground: 0x808890, sun: 0xf0f0f0 },
+      [Biome.Ocean]: { top: 0x1f5a9e, horizon: 0x9db8d0, ground: 0x6f8496, sun: 0xfff4e0 },
+      [Biome.Desert]: { top: 0x2f63a0, horizon: 0xc4ab7a, ground: 0xa08048, sun: 0xfff0d0 },
+      [Biome.Tundra]: { top: 0x46709e, horizon: 0xb8c4d0, ground: 0x96a2b0, sun: 0xfff8ec },
+      [Biome.Volcanic]: { top: 0x1a1010, horizon: 0x6a2a12, ground: 0x3a180c, sun: 0xffaa66 },
+      [Biome.Tropical]: { top: 0x1878b8, horizon: 0xa8c8d8, ground: 0x7a9880, sun: 0xfff8e0 },
+      [Biome.Toxic]: { top: 0x2f5522, horizon: 0x96b45e, ground: 0x5f7a38, sun: 0xf0ffd0 },
+      [Biome.Barren]: { top: 0x3a485c, horizon: 0x8890a0, ground: 0x646c78, sun: 0xf0f0f0 },
     };
     const colors = skyColors[biome] ?? skyColors[Biome.Barren];
 
@@ -338,14 +338,14 @@ export class PlanetSurface {
         }
       `,
       side: THREE.BackSide,
-      depthWrite: false,
     });
     this.skyMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
     this.group.add(this.skyMesh);
 
-    // Atmospheric fog matching the horizon color, for depth and to blend
-    // distant terrain into the sky (classic console-era look)
-    this.scene.fog = new THREE.FogExp2(colors.horizon, 0.0022);
+    // Atmospheric fog matched to the horizon, darkened so distance fades
+    // into haze instead of washing terrain out to white
+    const fogColor = new THREE.Color(colors.horizon).multiplyScalar(0.5);
+    this.scene.fog = new THREE.FogExp2(fogColor, 0.0016);
   }
 
   update(deltaTime: number, input: Input, camera: THREE.PerspectiveCamera): void {
