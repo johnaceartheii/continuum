@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Input } from './Input';
 import { SaveSystem } from './Save';
-import { GalaxyGraph, StarSystem, CelestialBodyData, BodyType, Biome, StationData } from '../galaxy/GalaxyGraph';
+import { GalaxyGraph, StarSystem, CelestialBodyData, BodyType, Biome, StationData, hashString } from '../galaxy/GalaxyGraph';
 import { GalaxyMapUI } from '../galaxy/GalaxyMapUI';
 import { StarSystemRenderer } from '../space/StarSystemRenderer';
 import { Ship } from '../space/Ship';
@@ -341,7 +341,7 @@ export class Game {
       this.ship.setVisible(false);
       this.planetSurface.loadPlanet(
         nearestBody.biome ?? Biome.Barren,
-        nearestBody.id.length * 7919,
+        hashString(nearestBody.id),
         200 + nearestBody.radius * 4,
       );
       // Reset the camera to a level horizon, keeping the current yaw, so the
