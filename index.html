@@ -71,6 +71,150 @@
       font-size: 14px;
       letter-spacing: 2px;
     }
+    #station-ui {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      background: rgba(0, 8, 16, 0.92);
+      display: none;
+      pointer-events: auto;
+      font-family: 'Courier New', monospace;
+      color: #4af;
+    }
+    #station-ui.active { display: flex; align-items: center; justify-content: center; }
+    #station-panel {
+      width: 90vw; max-width: 1200px;
+      height: 85vh;
+      background: rgba(0, 15, 30, 0.95);
+      border: 2px solid rgba(68, 170, 255, 0.4);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #station-header {
+      padding: 16px 24px;
+      border-bottom: 1px solid rgba(68, 170, 255, 0.2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    #station-title { font-size: 20px; letter-spacing: 3px; font-weight: bold; }
+    #station-subtitle { font-size: 12px; opacity: 0.6; margin-top: 4px; }
+    #undock-btn {
+      background: rgba(68, 170, 255, 0.2);
+      border: 1px solid #4af;
+      color: #4af;
+      padding: 8px 20px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      border-radius: 4px;
+      letter-spacing: 1px;
+    }
+    #undock-btn:hover { background: rgba(68, 170, 255, 0.4); }
+    #station-wallet {
+      padding: 12px 24px;
+      border-bottom: 1px solid rgba(68, 170, 255, 0.2);
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+    }
+    .wallet-label { opacity: 0.6; margin-right: 8px; }
+    #credits-value { color: #fd4; font-weight: bold; font-size: 16px; }
+    #cargo-value { color: #4af; }
+    #station-message {
+      padding: 8px 24px;
+      font-size: 12px;
+      min-height: 20px;
+    }
+    #station-message.success { color: #4f8; }
+    #station-message.error { color: #f44; }
+    #station-tabs {
+      display: flex;
+      gap: 4px;
+      padding: 8px 24px;
+      border-bottom: 1px solid rgba(68, 170, 255, 0.2);
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: transparent;
+      border: 1px solid rgba(68, 170, 255, 0.3);
+      color: rgba(68, 170, 255, 0.6);
+      padding: 4px 12px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      border-radius: 3px;
+    }
+    .tab-btn:hover { border-color: #4af; color: #4af; }
+    .tab-btn.active { background: rgba(68, 170, 255, 0.2); color: #4af; border-color: #4af; }
+    #station-content {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+    }
+    #market-section, #cargo-section {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #market-section { border-right: 1px solid rgba(68, 170, 255, 0.2); }
+    .section-title {
+      padding: 12px 16px;
+      font-size: 12px;
+      letter-spacing: 2px;
+      opacity: 0.7;
+      border-bottom: 1px solid rgba(68, 170, 255, 0.1);
+    }
+    #market-list, #cargo-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+    .market-row {
+      display: flex;
+      align-items: center;
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(68, 170, 255, 0.08);
+      gap: 12px;
+    }
+    .market-row:hover { background: rgba(68, 170, 255, 0.05); }
+    .commodity-info { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+    .commodity-name { font-size: 13px; }
+    .commodity-stock { font-size: 10px; opacity: 0.5; }
+    .illegal-tag {
+      font-size: 9px;
+      color: #f44;
+      border: 1px solid #f44;
+      padding: 1px 4px;
+      border-radius: 2px;
+      margin-left: 6px;
+    }
+    .commodity-price { font-size: 14px; color: #fd4; min-width: 80px; text-align: right; }
+    .trade-controls { display: flex; gap: 4px; }
+    .trade-btn {
+      background: rgba(68, 170, 255, 0.15);
+      border: 1px solid rgba(68, 170, 255, 0.4);
+      color: #4af;
+      padding: 4px 10px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      border-radius: 3px;
+    }
+    .trade-btn:hover:not(:disabled) { background: rgba(68, 170, 255, 0.3); }
+    .trade-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+    .sell-btn { border-color: rgba(255, 200, 60, 0.4); color: #fd4; background: rgba(255, 200, 60, 0.1); }
+    .sell-btn:hover:not(:disabled) { background: rgba(255, 200, 60, 0.25); }
+    .empty-cargo { padding: 24px; text-align: center; opacity: 0.4; font-size: 12px; }
+    /* Scrollbar */
+    #market-list::-webkit-scrollbar, #cargo-list::-webkit-scrollbar { width: 6px; }
+    #market-list::-webkit-scrollbar-thumb, #cargo-list::-webkit-scrollbar-thumb {
+      background: rgba(68, 170, 255, 0.3);
+      border-radius: 3px;
+    }
   </style>
 </head>
 <body>
@@ -85,7 +229,9 @@
       <div class="hud-value" id="hud-velocity">0 m/s</div>
     </div>
     <div id="hud-bottom-left" class="hud-element">
-      <div class="hud-label">Hull</div>
+      <div class="hud-label">Credits</div>
+      <div class="hud-value" id="hud-credits" style="color:#fd4">1,000 cr</div>
+      <div class="hud-label" style="margin-top:8px">Hull</div>
       <div class="hud-value" id="hud-hull">100%</div>
       <div class="hud-label" style="margin-top:8px">Shield</div>
       <div class="hud-value" id="hud-shield">100%</div>
@@ -95,13 +241,23 @@
       <div class="hud-value" id="hud-ftl">READY</div>
     </div>
     <div id="hud-center" class="hud-element" style="display:none"></div>
+    <div id="hud-mining" class="hud-element" style="display:none; top: 60%; left: 50%; transform: translateX(-50%); text-align: center; min-width: 240px;">
+      <div class="hud-label" id="mining-ore-name">—</div>
+      <div class="hud-value" id="mining-ore-yield" style="font-size:14px">—</div>
+      <div style="margin-top:6px; height:4px; background:rgba(68,170,255,0.2); border-radius:2px; overflow:hidden;">
+        <div id="mining-bar" style="height:100%; width:100%; background:#4f8; transition:width 0.1s;"></div>
+      </div>
+      <div class="hud-label" id="mining-status" style="margin-top:4px">Hold X to mine</div>
+    </div>
+    <div id="hud-yield" class="hud-element" style="display:none; top: 68%; left: 50%; transform: translateX(-50%); font-size:12px; color:#4f8;"></div>
     <div id="hud-controls" class="hud-element" style="top: 50%; left: 16px; transform: translateY(-50%); font-size: 10px; line-height: 1.6;">
       <div class="hud-label">Controls</div>
       <div>WASD — Pitch/Yaw · Q/E — Roll</div>
       <div>Space — Thrust · Shift — Boost</div>
       <div>Mouse — Steer (click to lock)</div>
       <div>M — Galaxy Map · J — FTL Jump</div>
-      <div>L — Land · T — Take Off</div>
+      <div>L — Land · K — Dock · T — Take Off</div>
+      <div>X — Mine asteroid (hold) · U — Undock</div>
       <div>P — Save</div>
     </div>
   </div>
@@ -110,6 +266,7 @@
     <canvas id="map-canvas"></canvas>
     <div id="map-hint">Click a system to set course · Press M or ESC to close</div>
   </div>
+  <div id="station-ui"></div>
   <div id="loading">INITIALIZING CONTINUUM…</div>
   <script type="module" src="/src/main.ts"></script>
 </body>

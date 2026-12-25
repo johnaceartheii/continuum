@@ -30,6 +30,8 @@ Open http://localhost:3000
 | `M` | Toggle galaxy map |
 | `J` | FTL jump (when charged and destination set) |
 | `L` | Land on nearby body |
+| `K` | Dock at station (when in range) |
+| `X` | Mine asteroid (hold, when target acquired) |
 | `P` | Save game |
 
 ### Galaxy Map
@@ -48,33 +50,47 @@ Open http://localhost:3000
 | `Space` | Jump / jetpack |
 | `T` | Take off to orbit |
 
+### Station Trading
+| Input | Action |
+| --- | --- |
+| `K` | Dock at station (when in range) |
+| Tabs | Filter commodities by category |
+| Buy buttons | Purchase goods with credits |
+| Sell buttons | Sell cargo at market prices |
+| `U` / `Escape` | Undock and return to flight |
+
 ## Features Implemented
 
 - **Procedural galaxy**: 120 star systems in a spiral galaxy, connected by FTL lanes
 - **6DOF space flight**: inertial flight with damping, boost, strafe
 - **Star systems**: procedurally generated stars (O-M spectral classes), orbiting planets with Keplerian periods
+- **Space stations**: procedurally placed stations with rotating habitat rings and navigation lights
 - **Galaxy map**: holographic overlay with live flight, click to plot courses
 - **FTL travel**: charge-up, hyperspace jump effect, generation during transit
 - **Planet surfaces**: procedural terrain with 7 biomes, first-person walking, jetpack
 - **Landing/takeoff**: fly close to a landable body and press L
-- **HUD**: system name, velocity, hull/shield, FTL status
-- **Save system**: localStorage persistence
+- **Trading & economy**: 18 commodities across 7 categories, dynamic station markets with supply/demand pricing, cargo hold with capacity, buy low/sell high gameplay
+- **Mining**: procedural asteroid belts between planetary orbits, 6 ore types (ice, silicates, ferrite, iridium, platinum, exotic matter), crosshair targeting, hold-to-mine laser with visual beam, depleting asteroid yields
+- **HUD**: system name, velocity, credits, hull/shield, FTL status, mining target panel with yield bar
+- **Save system**: localStorage persistence of position, credits, cargo, and ship state
 
 ## Project Structure
 
 ```
 src/
   core/          Game loop, input, save system, orchestration
+  economy/       Commodities, station markets, cargo hold, trader
   galaxy/        Procedural galaxy graph + map UI
-  space/         Ship (6DOF flight) + star system renderer
+  mining/        Asteroids, asteroid belts, mining laser system
+  space/         Ship (6DOF flight) + star system + station renderer
   planet/        Procedural terrain + first-person surface mode
-  ui/            HUD
+  ui/            HUD + station trading interface
 ```
 
 ## Roadmap
 
-- [ ] Trading and economy (credits, cargo, stations)
-- [ ] Mining and resources
+- [x] Trading and economy (credits, cargo, stations)
+- [x] Mining and resources
 - [ ] Combat (turrets, shields, enemies)
 - [ ] Bases and building
 - [ ] Fauna and flora scanning
