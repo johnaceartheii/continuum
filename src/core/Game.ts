@@ -70,7 +70,7 @@ export class Game {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(1);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.2;
+    this.renderer.toneMappingExposure = 1.0;
     container.appendChild(this.renderer.domElement);
     this.applyRenderSize();
 
@@ -95,9 +95,10 @@ export class Game {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const bloom = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.8,  // strength
-      0.5,  // radius
-      0.7,  // threshold — bright emissives (stars, engines, lights) bloom
+      0.5,  // strength
+      0.4,  // radius
+      0.85, // threshold — only true emissives (stars, sun, engines) bloom,
+            // not sunlit terrain
     );
     this.composer.addPass(bloom);
     this.composer.addPass(new OutputPass());
@@ -390,6 +391,7 @@ export class Game {
       const forward = this.ship.getForward();
       const yaw = Math.atan2(-forward.x, -forward.z);
       this.camera.rotation.set(0, yaw, 0);
+      this.systemRenderer.setSpaceBackgroundVisible(false);
       this.hud.setSystem(`${nearestBody.name} — Surface`);
       this.hud.showMessage(`Landed on ${nearestBody.name}. Press T to take off.`, 5000);
       this.input.exitPointerLock();
@@ -403,6 +405,7 @@ export class Game {
     this.mode = 'flight';
     this.planetSurface.clear();
     this.systemRenderer.getGroup().visible = true;
+    this.systemRenderer.setSpaceBackgroundVisible(true);
     this.ship.setVisible(true);
 
     // Place ship above the body

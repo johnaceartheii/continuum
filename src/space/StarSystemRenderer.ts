@@ -419,7 +419,7 @@ export class StarSystemRenderer {
     }
     const hue = ((hash % 360) + 360) % 360 / 360;
     const color = new THREE.Color();
-    color.setHSL(hue, 0.5, 0.5);
+    color.setHSL(hue, 0.5, 0.5, THREE.SRGBColorSpace);
     return color.getHex();
   }
 
@@ -469,6 +469,12 @@ export class StarSystemRenderer {
 
   getAsteroidField(): AsteroidField | null {
     return this.asteroidField ?? null;
+  }
+
+  /** Hide the space starfield/nebula when on a planet surface. */
+  setSpaceBackgroundVisible(visible: boolean): void {
+    this.starfield.visible = visible;
+    this.nebula.visible = visible;
   }
 
   getGroup(): THREE.Group {
