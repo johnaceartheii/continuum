@@ -241,6 +241,15 @@
       <div class="hud-value" id="hud-ftl">READY</div>
     </div>
     <div id="hud-center" class="hud-element" style="display:none"></div>
+    <div id="hud-mining" class="hud-element" style="display:none; top: 60%; left: 50%; transform: translateX(-50%); text-align: center; min-width: 240px;">
+      <div class="hud-label" id="mining-ore-name">—</div>
+      <div class="hud-value" id="mining-ore-yield" style="font-size:14px">—</div>
+      <div style="margin-top:6px; height:4px; background:rgba(68,170,255,0.2); border-radius:2px; overflow:hidden;">
+        <div id="mining-bar" style="height:100%; width:100%; background:#4f8; transition:width 0.1s;"></div>
+      </div>
+      <div class="hud-label" id="mining-status" style="margin-top:4px">Hold X to mine</div>
+    </div>
+    <div id="hud-yield" class="hud-element" style="display:none; top: 68%; left: 50%; transform: translateX(-50%); font-size:12px; color:#4f8;"></div>
     <div id="hud-controls" class="hud-element" style="top: 50%; left: 16px; transform: translateY(-50%); font-size: 10px; line-height: 1.6;">
       <div class="hud-label">Controls</div>
       <div>WASD — Pitch/Yaw · Q/E — Roll</div>
@@ -248,7 +257,8 @@
       <div>Mouse — Steer (click to lock)</div>
       <div>M — Galaxy Map · J — FTL Jump</div>
       <div>L — Land · K — Dock · T — Take Off</div>
-      <div>U — Undock (when docked) · P — Save</div>
+      <div>X — Mine asteroid (hold) · U — Undock</div>
+      <div>P — Save</div>
     </div>
   </div>
   <div id="galaxy-map">

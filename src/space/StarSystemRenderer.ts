@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { StarSystem, CelestialBodyData, BodyType, GalaxyGraph } from '../galaxy/GalaxyGraph';
+import { AsteroidField } from '../mining/AsteroidField';
 
 interface BodyMesh {
   data: CelestialBodyData;
@@ -14,6 +15,7 @@ export class StarSystemRenderer {
   private bodies: BodyMesh[] = [];
   private starfield: THREE.Points;
   private stationMesh?: THREE.Group;
+  private asteroidField?: AsteroidField;
 
   constructor(
     private scene: THREE.Scene,
@@ -141,6 +143,13 @@ export class StarSystemRenderer {
       );
       this.group.add(this.stationMesh);
     }
+
+    // Create asteroid belts between planetary orbits
+    const orbitRadii = system.bodies
+      .filter((b) => b.type !== BodyType.Star)
+      .map((b) => b.orbitRadius);
+    this.asteroidField = new AsteroidField(system.id, orbitRadii);
+    this.group.add(this.asteroidField.group);
 
     this.scene.add(this.group);
   }
@@ -286,6 +295,11 @@ export class StarSystemRenderer {
     if (this.stationMesh) {
       this.stationMesh.rotation.y += deltaTime * 0.05;
     }
+
+    // Update asteroids
+    if (this.asteroidField) {
+      this.asteroidField.update(deltaTime);
+    }
   }
 
   getBodyWorldPosition(bodyId: string): THREE.Vector3 | null {
@@ -301,6 +315,10 @@ export class StarSystemRenderer {
   getStationWorldPosition(): THREE.Vector3 | null {
     if (!this.stationMesh) return null;
     return this.stationMesh.position.clone();
+  }
+
+  getAsteroidField(): AsteroidField | null {
+    return this.asteroidField ?? null;
   }
 
   getGroup(): THREE.Group {
@@ -324,6 +342,10 @@ export class StarSystemRenderer {
     this.starMesh = undefined;
     this.starLight = undefined;
     this.stationMesh = undefined;
+    if (this.asteroidField) {
+      this.asteroidField.clear();
+      this.asteroidField = undefined;
+    }
   }
 
   dispose(): void {

@@ -10,6 +10,8 @@ import { HUD } from '../ui/HUD';
 import { Trader } from '../economy/Trader';
 import { StationMarket } from '../economy/Market';
 import { StationUI } from '../ui/StationUI';
+import { MiningSystem } from '../mining/MiningSystem';
+import { Asteroid } from '../mining/Asteroid';
 
 type GameMode = 'flight' | 'map' | 'ftl_charge' | 'ftl_jump' | 'surface' | 'docked';
 
@@ -29,6 +31,8 @@ export class Game {
   private stationUI: StationUI;
   private dockedStation: StationData | null = null;
   private stationMarkets = new Map<string, StationMarket>();
+  private miningSystem: MiningSystem;
+  private miningTarget: Asteroid | null = null;
 
   private mode: GameMode = 'flight';
   private currentSystem: StarSystem;
@@ -79,6 +83,7 @@ export class Game {
       onUndock: () => this.undock(),
       onTrade: (msg) => this.hud.showMessage(msg),
     });
+    this.miningSystem = new MiningSystem(this.scene);
 
     // Starting system
     const systems = this.galaxy.getAllSystems();
@@ -171,6 +176,59 @@ export class Game {
     if (e.code === 'KeyP') {
       this.saveGame();
     }
+  }
+
+  private updateMining(deltaTime: number): void {
+    if (this.mode !== 'flight') {
+      this.miningSystem.setMining(false);
+      this.miningTarget = null;
+      this.hud.hideMiningTarget();
+      return;
+    }
+
+    const field = this.systemRenderer.getAsteroidField();
+    if (!field) {
+      this.miningTarget = null;
+      this.hud.hideMiningTarget();
+      return;
+    }
+
+    const shipPos = this.ship.getPosition();
+    const forward = this.ship.getForward();
+
+    // Update target based on crosshair
+    const target = this.miningSystem.updateTarget(field, shipPos, forward);
+    this.miningTarget = target?.asteroid ?? null;
+
+    // Hold X to mine
+    const wantsMining = this.input.isKeyDown('KeyX');
+    this.miningSystem.setMining(wantsMining && this.miningTarget !== null);
+
+    // Update mining HUD
+    if (this.miningTarget) {
+      this.hud.showMiningTarget(
+        this.miningTarget.commodity.name,
+        this.miningTarget.remainingYield,
+        this.miningTarget.maxYield,
+        this.miningSystem.isMiningActive(),
+      );
+    } else {
+      this.hud.hideMiningTarget();
+    }
+
+    if (this.miningSystem.isMiningActive()) {
+      const result = this.miningSystem.mineTick(deltaTime, this.trader.getCargo());
+      if (result) {
+        this.hud.showMiningYield(result.name, result.extracted);
+      }
+      if (this.miningTarget?.isDepleted()) {
+        this.hud.showMessage('Asteroid depleted', 1500);
+        this.miningTarget = null;
+      }
+    }
+
+    // Position laser beam
+    this.miningSystem.positionLaser(shipPos, forward);
   }
 
   private tryDock(): void {
@@ -469,6 +527,7 @@ export class Game {
     if (this.mode !== 'surface' && this.mode !== 'docked') {
       this.systemRenderer.update(deltaTime);
     }
+    this.updateMining(deltaTime);
     this.updateFTL(deltaTime);
     this.updateCamera(deltaTime);
     this.updateHUD();
@@ -483,6 +542,7 @@ export class Game {
   dispose(): void {
     this.systemRenderer.dispose();
     this.planetSurface.dispose();
+    this.miningSystem.dispose();
     this.renderer.dispose();
   }
 }
