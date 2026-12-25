@@ -22,9 +22,20 @@ export class PlanetSurface {
 
   // Planet params
   private planetRadius = 400;
-  private terrainAmplitude = 35;
+  private terrainAmplitude = 50;
   private seaLevel = 0;
-  private sphereDetail = 6;
+  // Three.js r170 IcosahedronGeometry detail n subdivides each face into
+  // (n+1)^2 triangles — detail 63 yields ~82k faces / ~41k vertices
+  // (edge ~7.5 units at radius 400), enough to resolve the terrain below.
+  // detail 6 (what this was before) yields only 980 faces / 513 vertices,
+  // which renders as a flat faceted ball up close.
+  private sphereDetail = 63;
+  // Fractal noise parameters (frequencies are in direction space, so
+  // feature sizes scale with planet radius)
+  private noiseBaseFrequency = 4.0;
+  private noiseLacunarity = 1.8;
+  private noiseOctaves = 4;
+  private noisePersistence = 0.5;
   private seedOffset = 0;
 
   constructor(private scene: THREE.Scene) {
@@ -42,7 +53,7 @@ export class PlanetSurface {
   loadPlanet(biome: Biome, seed: number, radius = 400): void {
     this.clear();
     this.planetRadius = radius;
-    this.seedOffset = seed % 10000;
+    this.seedOffset = seed;
 
     // Spherical terrain: an icosahedron sphere whose vertices are displaced
     // along their normal by fractal noise sampled at the vertex direction.
@@ -100,12 +111,13 @@ export class PlanetSurface {
     // Sky centered on the planet
     this.createSky(biome);
 
-    // Lighting
-    const sunLight = new THREE.DirectionalLight(0xffffff, 2);
+    // Lighting — kept modest so vertex colors stay saturated (bright
+    // directional light + ACES tone mapping washes terrain out to gray)
+    const sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
     sunLight.position.set(100, 200, 50);
     this.group.add(sunLight);
 
-    const ambient = new THREE.AmbientLight(0x404060, 0.5);
+    const ambient = new THREE.AmbientLight(0x404060, 0.3);
     this.group.add(ambient);
 
     // Spawn on dry land
@@ -165,14 +177,14 @@ export class PlanetSurface {
   terrainHeightAt(dir: THREE.Vector3): number {
     const s = this.seedOffset;
     let amp = 1;
-    let freq = 2.0;
+    let freq = this.noiseBaseFrequency;
     let sum = 0;
     let maxAmp = 0;
-    for (let o = 0; o < 4; o++) {
+    for (let o = 0; o < this.noiseOctaves; o++) {
       sum += amp * (this.noise3D(dir.x * freq + s, dir.y * freq + s, dir.z * freq + s) * 2 - 1);
       maxAmp += amp;
-      amp *= 0.5;
-      freq *= 2.1;
+      amp *= this.noisePersistence;
+      freq *= this.noiseLacunarity;
     }
     return (sum / maxAmp) * this.terrainAmplitude;
   }
