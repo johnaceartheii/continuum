@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { Input } from './Input';
 import { SaveSystem } from './Save';
 import { GalaxyGraph, StarSystem, CelestialBodyData, BodyType, Biome, StationData } from '../galaxy/GalaxyGraph';
@@ -18,6 +21,7 @@ type GameMode = 'flight' | 'map' | 'ftl_charge' | 'ftl_jump' | 'surface' | 'dock
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private input: Input;
@@ -70,9 +74,21 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(
       70,
       window.innerWidth / window.innerHeight,
-      0.1,
-      20000,
+      0.5,
+      60000,
     );
+
+    // Post-processing: bloom for glow on stars, engines, station lights
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.8,  // strength
+      0.5,  // radius
+      0.7,  // threshold — bright emissives (stars, engines, lights) bloom
+    );
+    this.composer.addPass(bloom);
+    this.composer.setSize(window.innerWidth, window.innerHeight);
 
     // Core systems
     this.input = new Input(this.renderer.domElement);
@@ -154,6 +170,7 @@ export class Game {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.composer.setSize(window.innerWidth, window.innerHeight);
   }
 
   private onKeyDown(e: KeyboardEvent): void {
@@ -318,7 +335,7 @@ export class Game {
       this.landedBody = nearestBody;
       this.mode = 'surface';
       this.systemRenderer.getGroup().visible = false;
-      this.ship.getObject().visible = false;
+      this.ship.setVisible(false);
       this.planetSurface.loadPlanet(
         nearestBody.biome ?? Biome.Barren,
         nearestBody.id.length * 7919,
@@ -336,7 +353,7 @@ export class Game {
     this.mode = 'flight';
     this.planetSurface.clear();
     this.systemRenderer.getGroup().visible = true;
-    this.ship.getObject().visible = true;
+    this.ship.setVisible(true);
 
     // Place ship above the body
     const bodyPos = this.systemRenderer.getBodyWorldPosition(this.landedBody.id);
@@ -408,13 +425,14 @@ export class Game {
       const t = this.ftlJumpTimer / this.ftlJumpDuration;
       this.cameraShake = Math.max(0, 1 - t) * 2;
 
-      // Starfield stretch effect
+      // Starfield warp effect: scale stars outward for a streak effect
       const starfield = this.scene.children.find(
         (c) => c instanceof THREE.Points,
       ) as THREE.Points | undefined;
       if (starfield) {
-        const material = starfield.material as THREE.PointsMaterial;
-        material.size = 3 + t * 20;
+        const scale = 1 + t * t * 3;
+        starfield.scale.setScalar(scale);
+        starfield.rotation.z += deltaTime * t * 2;
       }
 
       if (t >= 1) {
@@ -434,12 +452,13 @@ export class Game {
   private completeJump(): void {
     if (!this.ftlTargetSystem) return;
 
-    // Reset starfield size
+    // Reset starfield warp
     const starfield = this.scene.children.find(
       (c) => c instanceof THREE.Points,
     ) as THREE.Points | undefined;
     if (starfield) {
-      (starfield.material as THREE.PointsMaterial).size = 3;
+      starfield.scale.setScalar(1);
+      starfield.rotation.z = 0;
     }
 
     // Switch systems
@@ -553,13 +572,14 @@ export class Game {
       this.galaxyMap.draw();
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.composer.render();
   }
 
   dispose(): void {
     this.systemRenderer.dispose();
     this.planetSurface.dispose();
     this.miningSystem.dispose();
+    this.composer.dispose();
     this.renderer.dispose();
   }
 }

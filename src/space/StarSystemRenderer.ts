@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { StarSystem, CelestialBodyData, BodyType, GalaxyGraph } from '../galaxy/GalaxyGraph';
+import { StarSystem, CelestialBodyData, BodyType, Biome, GalaxyGraph } from '../galaxy/GalaxyGraph';
 import { AsteroidField } from '../mining/AsteroidField';
 
 interface BodyMesh {
@@ -16,6 +16,7 @@ export class StarSystemRenderer {
   private starfield: THREE.Points;
   private stationMesh?: THREE.Group;
   private asteroidField?: AsteroidField;
+  private nebula: THREE.Mesh;
 
   constructor(
     private scene: THREE.Scene,
@@ -23,12 +24,77 @@ export class StarSystemRenderer {
   ) {
     this.starfield = this.createStarfield();
     scene.add(this.starfield);
+    this.nebula = this.createNebula();
+    scene.add(this.nebula);
+  }
+
+  private createNebula(): THREE.Mesh {
+    // Large background sphere with a procedural nebula gradient shader
+    const geometry = new THREE.SphereGeometry(15000, 32, 16);
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        time: { value: 0 },
+      },
+      vertexShader: `
+        varying vec3 vWorldPosition;
+        void main() {
+          vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+          vWorldPosition = worldPosition.xyz;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vWorldPosition;
+        // Cheap 3D value noise
+        float hash(vec3 p) {
+          p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+          p *= 17.0;
+          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }
+        float noise(vec3 x) {
+          vec3 i = floor(x);
+          vec3 f = fract(x);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(hash(i + vec3(0,0,0)), hash(i + vec3(1,0,0)), f.x),
+                mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+            mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
+                mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+        }
+        float fbm(vec3 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p *= 2.0;
+            a *= 0.5;
+          }
+          return v;
+        }
+        void main() {
+          vec3 dir = normalize(vWorldPosition);
+          float n = fbm(dir * 3.0);
+          float n2 = fbm(dir * 6.0 + 10.0);
+          // Deep space palette: dark blue/purple with magenta hints
+          vec3 colA = vec3(0.005, 0.008, 0.02);
+          vec3 colB = vec3(0.03, 0.01, 0.06);
+          vec3 colC = vec3(0.08, 0.02, 0.10);
+          vec3 col = mix(colA, colB, smoothstep(0.3, 0.7, n));
+          col = mix(col, colC, smoothstep(0.5, 0.9, n2) * 0.6);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      side: THREE.BackSide,
+      depthWrite: false,
+    });
+    return new THREE.Mesh(geometry, material);
   }
 
   private createStarfield(): THREE.Points {
-    const starCount = 5000;
+    const starCount = 12000;
     const positions = new Float32Array(starCount * 3);
     const colors = new Float32Array(starCount * 3);
+    const sizes = new Float32Array(starCount);
     const color = new THREE.Color();
 
     for (let i = 0; i < starCount; i++) {
@@ -40,24 +106,45 @@ export class StarSystemRenderer {
       positions[i * 3 + 1] = r * Math.cos(phi);
       positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
 
-      // Star colors: blue-white to orange
+      // Star colors: blue-white to orange, with a few bright ones
       const temp = Math.random();
-      color.setHSL(0.6 - temp * 0.15, 0.3 + Math.random() * 0.5, 0.7 + Math.random() * 0.3);
+      const bright = Math.random() > 0.97;
+      color.setHSL(0.6 - temp * 0.15, 0.3 + Math.random() * 0.5, bright ? 1.0 : 0.5 + Math.random() * 0.4);
       colors[i * 3] = color.r;
       colors[i * 3 + 1] = color.g;
       colors[i * 3 + 2] = color.b;
+
+      sizes[i] = bright ? 10 + Math.random() * 10 : 3 + Math.random() * 3;
     }
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
 
-    const material = new THREE.PointsMaterial({
-      size: 3,
+    const material = new THREE.ShaderMaterial({
+      vertexShader: `
+        attribute float size;
+        varying vec3 vColor;
+        void main() {
+          vColor = color;
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = size * (5000.0 / -mvPosition.z);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        void main() {
+          float d = distance(gl_PointCoord, vec2(0.5));
+          float alpha = smoothstep(0.5, 0.0, d);
+          gl_FragColor = vec4(vColor, alpha);
+        }
+      `,
       vertexColors: true,
-      sizeAttenuation: true,
       transparent: true,
-      opacity: 0.9,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
 
     return new THREE.Points(geometry, material);
@@ -105,6 +192,44 @@ export class StarSystemRenderer {
       const mesh = new THREE.Mesh(geometry, material);
 
       this.group.add(mesh);
+
+      // Atmosphere rim glow for planets with atmospheres
+      if (this.hasAtmosphere(bodyData)) {
+        const atmoColor = this.atmosphereColor(bodyData);
+        const atmoGeo = new THREE.SphereGeometry(bodyData.radius * 1.12, 24, 24);
+        const atmoMat = new THREE.ShaderMaterial({
+          uniforms: {
+            glowColor: { value: new THREE.Color(atmoColor) },
+          },
+          vertexShader: `
+            varying vec3 vNormal;
+            varying vec3 vViewDir;
+            void main() {
+              vec4 worldPos = modelMatrix * vec4(position, 1.0);
+              vNormal = normalize(mat3(modelMatrix) * normal);
+              vViewDir = normalize(cameraPosition - worldPos.xyz);
+              gl_Position = projectionMatrix * viewMatrix * worldPos;
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 glowColor;
+            varying vec3 vNormal;
+            varying vec3 vViewDir;
+            void main() {
+              float rim = 1.0 - max(dot(vNormal, vViewDir), 0.0);
+              float intensity = pow(rim, 3.0) * 0.9;
+              gl_FragColor = vec4(glowColor * intensity, intensity);
+            }
+          `,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          side: THREE.FrontSide,
+          depthWrite: false,
+        });
+        const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
+        mesh.add(atmoMesh); // Follows planet position/rotation
+      }
+
       this.bodies.push({
         data: bodyData,
         mesh,
@@ -221,6 +346,26 @@ export class StarSystemRenderer {
     g.add(beacon);
 
     return g;
+  }
+
+  private hasAtmosphere(data: CelestialBodyData): boolean {
+    if (data.type === BodyType.Ocean
+      || data.type === BodyType.Desert
+      || data.type === BodyType.Tundra
+      || data.type === BodyType.GasGiant) return true;
+    return data.biome === Biome.Toxic || data.biome === Biome.Tropical;
+  }
+
+  private atmosphereColor(data: CelestialBodyData): number {
+    if (data.biome === Biome.Toxic) return 0x88ff88;
+    if (data.biome === Biome.Tropical) return 0x88ffcc;
+    switch (data.type) {
+      case BodyType.Ocean: return 0x66aaff;
+      case BodyType.Desert: return 0xffcc88;
+      case BodyType.Tundra: return 0xaaccff;
+      case BodyType.GasGiant: return 0xffaa66;
+      default: return 0x8899bb;
+    }
   }
 
   private createBodyMaterial(data: CelestialBodyData): THREE.Material {
@@ -353,5 +498,8 @@ export class StarSystemRenderer {
     this.scene.remove(this.starfield);
     this.starfield.geometry.dispose();
     (this.starfield.material as THREE.Material).dispose();
+    this.scene.remove(this.nebula);
+    this.nebula.geometry.dispose();
+    (this.nebula.material as THREE.Material).dispose();
   }
 }
