@@ -77,6 +77,9 @@ export class Game {
       0.5,
       60000,
     );
+    // YXZ Euler order is required for FPS-style look controls: with the
+    // default XYZ order, yawing while pitched tilts/snaps the horizon.
+    this.camera.rotation.order = 'YXZ';
 
     // Post-processing: bloom for glow on stars, engines, station lights
     this.composer = new EffectComposer(this.renderer);
@@ -339,7 +342,13 @@ export class Game {
       this.planetSurface.loadPlanet(
         nearestBody.biome ?? Biome.Barren,
         nearestBody.id.length * 7919,
+        200 + nearestBody.radius * 4,
       );
+      // Reset the camera to a level horizon, keeping the current yaw, so the
+      // view doesn't start rolled/pitched from the ship's flight orientation.
+      const forward = this.ship.getForward();
+      const yaw = Math.atan2(-forward.x, -forward.z);
+      this.camera.rotation.set(0, yaw, 0);
       this.hud.setSystem(`${nearestBody.name} — Surface`);
       this.hud.showMessage(`Landed on ${nearestBody.name}. Press T to take off.`, 5000);
       this.input.exitPointerLock();
