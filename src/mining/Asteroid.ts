@@ -1,5 +1,15 @@
 import * as THREE from 'three';
 import { getCommodity, Commodity } from '../economy/Commodities';
+import { makeRockTexture } from '../render/ProceduralTextures';
+
+let sharedRockTexture: THREE.CanvasTexture | null = null;
+function getRockTexture(): THREE.CanvasTexture {
+  if (!sharedRockTexture) {
+    sharedRockTexture = makeRockTexture(7);
+    sharedRockTexture.repeat.set(2, 2);
+  }
+  return sharedRockTexture;
+}
 
 export interface OreType {
   commodityId: string;
@@ -61,6 +71,7 @@ export class Asteroid {
 
     const material = new THREE.MeshStandardMaterial({
       color: baseColor,
+      map: getRockTexture(),
       roughness: 0.95,
       metalness: 0.2,
       flatShading: true,

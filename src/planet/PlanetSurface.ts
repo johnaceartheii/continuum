@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Input } from '../core/Input';
 import { Biome } from '../galaxy/GalaxyGraph';
+import { AudioSystem } from '../audio/AudioSystem';
 
 export class PlanetSurface {
   private group = new THREE.Group();
@@ -38,7 +39,12 @@ export class PlanetSurface {
   private noisePersistence = 0.5;
   private seedOffset = 0;
 
-  constructor(private scene: THREE.Scene) {
+  // Footstep audio: accumulate distance walked on the ground
+  private audio?: AudioSystem;
+  private stepDistance = 0;
+
+  constructor(private scene: THREE.Scene, audio?: AudioSystem) {
+    this.audio = audio;
     this.playerObject = new THREE.Object3D();
     scene.add(this.playerObject);
 
@@ -78,9 +84,13 @@ export class PlanetSurface {
       const r = this.planetRadius + h;
       positions.setXYZ(i, dir.x * r, dir.y * r, dir.z * r);
       this.biomeColor(biome, h, color);
-      colors[i * 3] = color.r;
-      colors[i * 3 + 1] = color.g;
-      colors[i * 3 + 2] = color.b;
+      // High-frequency mottling breaks up flat vertex colors with natural
+      // variation — no UV seams, unlike a detail texture on the sphere.
+      const s = this.seedOffset;
+      const mottle = 0.85 + 0.3 * this.noise3D(dir.x * 25 + s, dir.y * 25 + s, dir.z * 25 + s);
+      colors[i * 3] = Math.min(1, color.r * mottle);
+      colors[i * 3 + 1] = Math.min(1, color.g * mottle);
+      colors[i * 3 + 2] = Math.min(1, color.b * mottle);
     }
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.computeVertexNormals();
@@ -260,25 +270,32 @@ export class PlanetSurface {
     }
   }
 
+  private skyMesh?: THREE.Mesh;
+  private skyMaterial?: THREE.ShaderMaterial;
+  // Matches the directional light position in loadPlanet
+  private static SUN_DIRECTION = new THREE.Vector3(100, 200, 50).normalize();
+
   private createSky(biome: Biome): void {
-    const skyColors: Record<Biome, [number, number]> = {
-      [Biome.Ocean]: [0x87ceeb, 0x4682b4],
-      [Biome.Desert]: [0xffdab9, 0xffa500],
-      [Biome.Tundra]: [0xe0f0ff, 0xb0c4de],
-      [Biome.Volcanic]: [0x331100, 0x661100],
-      [Biome.Tropical]: [0x87ceeb, 0x20b2aa],
-      [Biome.Toxic]: [0x90ee90, 0x32cd32],
-      [Biome.Barren]: [0x708090, 0x2f4f4f],
+    const skyColors: Record<Biome, { top: number; horizon: number; ground: number; sun: number }> = {
+      [Biome.Ocean]: { top: 0x2a6fbc, horizon: 0xbdd7ee, ground: 0x8fa8bc, sun: 0xfff4e0 },
+      [Biome.Desert]: { top: 0x3d7ab8, horizon: 0xe8d3a0, ground: 0xc9a86a, sun: 0xfff0d0 },
+      [Biome.Tundra]: { top: 0x5a86b8, horizon: 0xdde8f2, ground: 0xb8c4d0, sun: 0xfff8ec },
+      [Biome.Volcanic]: { top: 0x2a1a1a, horizon: 0x8a3a1a, ground: 0x4a2010, sun: 0xffaa66 },
+      [Biome.Tropical]: { top: 0x1f8fd0, horizon: 0xcde8f0, ground: 0x9ab8a0, sun: 0xfff8e0 },
+      [Biome.Toxic]: { top: 0x3a6a2a, horizon: 0xb8d87a, ground: 0x7a9a4a, sun: 0xf0ffd0 },
+      [Biome.Barren]: { top: 0x4a5a70, horizon: 0xa8b0b8, ground: 0x808890, sun: 0xf0f0f0 },
     };
-    const [top, bottom] = skyColors[biome] ?? skyColors[Biome.Barren];
+    const colors = skyColors[biome] ?? skyColors[Biome.Barren];
 
     const skyGeo = new THREE.SphereGeometry(this.planetRadius * 4, 32, 16);
-    const skyMat = new THREE.ShaderMaterial({
+    this.skyMaterial = new THREE.ShaderMaterial({
       uniforms: {
-        topColor: { value: new THREE.Color(top) },
-        bottomColor: { value: new THREE.Color(bottom) },
-        offset: { value: 100 },
-        exponent: { value: 0.6 },
+        topColor: { value: new THREE.Color(colors.top) },
+        horizonColor: { value: new THREE.Color(colors.horizon) },
+        groundColor: { value: new THREE.Color(colors.ground) },
+        sunColor: { value: new THREE.Color(colors.sun) },
+        sunDirection: { value: PlanetSurface.SUN_DIRECTION.clone() },
+        upVector: { value: new THREE.Vector3(0, 1, 0) },
       },
       vertexShader: `
         varying vec3 vWorldPosition;
@@ -290,19 +307,45 @@ export class PlanetSurface {
       `,
       fragmentShader: `
         uniform vec3 topColor;
-        uniform vec3 bottomColor;
-        uniform float offset;
-        uniform float exponent;
+        uniform vec3 horizonColor;
+        uniform vec3 groundColor;
+        uniform vec3 sunColor;
+        uniform vec3 sunDirection;
+        uniform vec3 upVector;
         varying vec3 vWorldPosition;
         void main() {
-          float h = normalize(vWorldPosition + offset).y;
-          gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0)), 1.0);
+          vec3 dir = normalize(vWorldPosition - cameraPosition);
+          float elevation = dot(dir, upVector);
+
+          // Sky gradient relative to the player's local horizon
+          vec3 col = mix(horizonColor, topColor, smoothstep(0.0, 0.55, elevation));
+          // Haze below the horizon
+          col = mix(groundColor, col, smoothstep(-0.25, 0.02, elevation));
+
+          // Day/night: dim the sky when the local sun is below the horizon
+          float sunHeight = dot(upVector, sunDirection);
+          float dayFactor = smoothstep(-0.25, 0.25, sunHeight);
+          col *= 0.12 + 0.88 * dayFactor;
+
+          // Sun disc + glow
+          float cosAngle = max(dot(dir, sunDirection), 0.0);
+          float disc = smoothstep(0.9993, 0.9997, cosAngle);
+          float glow = pow(cosAngle, 200.0) * 0.6 + pow(cosAngle, 12.0) * 0.25;
+          float sunVisible = smoothstep(-0.1, 0.05, sunHeight);
+          col += sunColor * (disc * 3.0 + glow) * sunVisible * dayFactor;
+
+          gl_FragColor = vec4(col, 1.0);
         }
       `,
       side: THREE.BackSide,
+      depthWrite: false,
     });
-    const sky = new THREE.Mesh(skyGeo, skyMat);
-    this.group.add(sky);
+    this.skyMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
+    this.group.add(this.skyMesh);
+
+    // Atmospheric fog matching the horizon color, for depth and to blend
+    // distant terrain into the sky (classic console-era look)
+    this.scene.fog = new THREE.FogExp2(colors.horizon, 0.0022);
   }
 
   update(deltaTime: number, input: Input, camera: THREE.PerspectiveCamera): void {
@@ -402,8 +445,24 @@ export class PlanetSurface {
     // Avatar stands upright relative to the surface
     this.playerObject.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
 
+    // Footsteps based on distance walked
+    if (this.onGround) {
+      const tangentSpeed = tangentVel.length();
+      this.stepDistance += tangentSpeed * deltaTime;
+      if (this.stepDistance > 2.2) {
+        this.stepDistance = 0;
+        this.audio?.footstep();
+      }
+    }
+
     // First-person camera
     camera.position.copy(pos).addScaledVector(dir, this.eyeHeight);
+
+    // Sky follows the camera and tracks the local horizon
+    if (this.skyMesh && this.skyMaterial) {
+      this.skyMesh.position.copy(camera.position);
+      (this.skyMaterial.uniforms.upVector.value as THREE.Vector3).copy(dir);
+    }
   }
 
   getPlayerObject(): THREE.Object3D {
@@ -416,6 +475,7 @@ export class PlanetSurface {
 
   clear(): void {
     this.scene.remove(this.group);
+    this.scene.fog = null;
     this.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
         obj.geometry.dispose();
@@ -426,6 +486,8 @@ export class PlanetSurface {
     });
     this.group.clear();
     this.planetMesh = undefined;
+    this.skyMesh = undefined;
+    this.skyMaterial = undefined;
   }
 
   dispose(): void {
