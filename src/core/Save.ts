@@ -8,6 +8,7 @@ export interface SaveState {
   hull: number;
   shield: number;
   visitedSystems: string[];
+  tutorialMiningSeen?: boolean;
   timestamp: number;
 }
 

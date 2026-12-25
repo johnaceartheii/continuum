@@ -9,6 +9,7 @@ import { PlanetSurface } from '../planet/PlanetSurface';
 import { HUD } from '../ui/HUD';
 import { Trader } from '../economy/Trader';
 import { StationMarket } from '../economy/Market';
+import { CommodityCategory } from '../economy/Commodities';
 import { StationUI } from '../ui/StationUI';
 import { MiningSystem } from '../mining/MiningSystem';
 import { Asteroid } from '../mining/Asteroid';
@@ -33,6 +34,8 @@ export class Game {
   private stationMarkets = new Map<string, StationMarket>();
   private miningSystem: MiningSystem;
   private miningTarget: Asteroid | null = null;
+  private hasMined = false;
+  private tutorialMiningSeen = false;
 
   private mode: GameMode = 'flight';
   private currentSystem: StarSystem;
@@ -138,6 +141,11 @@ export class Game {
       this.galaxy.discoverSystem(systemId);
     }
 
+    this.tutorialMiningSeen = save.tutorialMiningSeen ?? false;
+    // If the player has cargo from mining, consider tutorial eligible
+    const cargo = this.trader.getCargo().getAllItems();
+    this.hasMined = cargo.some((item) => item.commodity.category === CommodityCategory.Raw);
+
     this.hud.setCredits(this.trader.getCredits());
     this.hud.showMessage('Save loaded', 2000);
   }
@@ -219,6 +227,7 @@ export class Game {
     if (this.miningSystem.isMiningActive()) {
       const result = this.miningSystem.mineTick(deltaTime, this.trader.getCargo());
       if (result) {
+        this.hasMined = true;
         this.hud.showMiningYield(result.name, result.extracted);
       }
       if (this.miningTarget?.isDepleted()) {
@@ -268,6 +277,13 @@ export class Game {
 
     this.stationUI.show(market, this.dockedStation.name, this.currentSystem.name);
     this.hud.showMessage(`Docked at ${this.dockedStation.name}`);
+
+    // First dock after mining: show trading tutorial
+    if (this.hasMined && !this.tutorialMiningSeen) {
+      this.tutorialMiningSeen = true;
+      this.stationUI.showMiningTutorial();
+      this.saveGame();
+    }
   }
 
   private undock(): void {
@@ -505,6 +521,7 @@ export class Game {
       visitedSystems: this.galaxy.getAllSystems()
         .filter((s) => s.discovered)
         .map((s) => s.id),
+      tutorialMiningSeen: this.tutorialMiningSeen,
     });
     this.hud.showMessage('Game saved');
   }

@@ -97,12 +97,48 @@ export class StationUI {
   }
 
   hide(): void {
+    this.hideMiningTutorial();
     this.container.classList.remove('active');
     this.market = null;
   }
 
   isVisible(): boolean {
     return this.container.classList.contains('active');
+  }
+
+  // === Mining tutorial overlay ===
+  showMiningTutorial(): void {
+    this.hideMiningTutorial();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'mining-tutorial-overlay';
+    overlay.innerHTML = `
+      <div id="mining-tutorial-card">
+        <div id="mining-tutorial-title">⛏ Miners deliver!</div>
+        <div id="mining-tutorial-body">
+          You've mined ore into your cargo hold. <strong>Sell it in the highlighted panel on the right</strong> to earn credits.<br><br>
+          <span style="opacity:0.7">Tip: prices vary by station. Mine in one system, FTL to a system
+          that <em>demands</em> your ore, and sell high for bigger profits.</span>
+        </div>
+        <button id="mining-tutorial-dismiss">Got it</button>
+      </div>
+    `;
+    this.container.appendChild(overlay);
+
+    // Highlight the cargo section
+    const cargoSection = document.getElementById('cargo-section');
+    if (cargoSection) cargoSection.classList.add('tutorial-highlight');
+
+    document.getElementById('mining-tutorial-dismiss')!.addEventListener('click', () => {
+      this.hideMiningTutorial();
+    });
+  }
+
+  hideMiningTutorial(): void {
+    const overlay = document.getElementById('mining-tutorial-overlay');
+    if (overlay) overlay.remove();
+    const cargoSection = document.getElementById('cargo-section');
+    if (cargoSection) cargoSection.classList.remove('tutorial-highlight');
   }
 
   private refreshAll(): void {
