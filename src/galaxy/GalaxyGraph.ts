@@ -7,7 +7,16 @@ export interface StarSystem {
   neighbors: string[];
   discovered: boolean;
   hasStation: boolean;
+  station?: StationData;
   hasAnomaly: boolean;
+}
+
+export interface StationData {
+  id: string;
+  name: string;
+  position: { x: number; y: number; z: number };
+  type: StationType;
+  radius: number;
 }
 
 export interface CelestialBodyData {
@@ -48,6 +57,13 @@ export enum Biome {
   Toxic = 'toxic',
 }
 
+export enum StationType {
+  TradePort = 'trade_port',
+  MiningOutpost = 'mining_outpost',
+  ResearchLab = 'research_lab',
+  FreePort = 'free_port',
+}
+
 const SYSTEM_NAME_PREFIXES = [
   'Tern', 'Kepler', 'Vega', 'Rigel', 'Sirius', 'Altair', 'Deneb', 'Antares',
   'Betelgeuse', 'Pollux', 'Castor', 'Arcturus', 'Capella', 'Aldebaran',
@@ -59,6 +75,16 @@ const SYSTEM_NAME_PREFIXES = [
 const SYSTEM_NAME_SUFFIXES = [
   'Reach', 'Drift', 'Expanse', 'Verge', 'Deep', 'Hollow', 'Rift', 'Gate',
   'Crossing', 'Reach', 'Void', 'Song', 'Echo', 'Shard', 'Spire', 'Cradle',
+];
+
+const STATION_NAME_PREFIXES = [
+  'Port', 'Station', 'Docks', 'Terminal', 'Exchange', 'Depot', 'Hub', 'Bay',
+  'Yard', 'Anchor', 'Harbor', 'Marina',
+];
+
+const STATION_NAME_SUFFIXES = [
+  'Alpha', 'Beta', 'Prime', 'Central', 'Main', 'Outer', 'Inner', 'Free',
+  'Independent', 'Consortium', 'Guild', 'Union',
 ];
 
 const STAR_CLASS_COLORS: Record<StarClass, string> = {
@@ -131,6 +157,21 @@ export class GalaxyGraph {
       const starClass = this.randomStarClass();
       const name = this.generateSystemName();
 
+      const hasStation = i === 0 || this.rng() > 0.4;
+      const station: StationData | undefined = hasStation
+        ? {
+            id: `${id}-station`,
+            name: `${name} ${this.generateStationName()}`,
+            position: {
+              x: (this.rng() - 0.5) * 400,
+              y: (this.rng() - 0.5) * 100,
+              z: (this.rng() - 0.5) * 400,
+            },
+            type: this.randomStationType(),
+            radius: 30 + this.rng() * 20,
+          }
+        : undefined;
+
       const system: StarSystem = {
         id,
         name,
@@ -139,7 +180,8 @@ export class GalaxyGraph {
         bodies: this.generateBodies(id, starClass),
         neighbors: [],
         discovered: i === 0, // Starting system is discovered
-        hasStation: this.rng() > 0.4,
+        hasStation,
+        station,
         hasAnomaly: this.rng() > 0.7,
       };
 
@@ -193,6 +235,20 @@ export class GalaxyGraph {
     const suffix = SYSTEM_NAME_SUFFIXES[Math.floor(this.rng() * SYSTEM_NAME_SUFFIXES.length)];
     const num = Math.floor(this.rng() * 100);
     return `${prefix} ${suffix} ${num}`;
+  }
+
+  private generateStationName(): string {
+    const prefix = STATION_NAME_PREFIXES[Math.floor(this.rng() * STATION_NAME_PREFIXES.length)];
+    const suffix = STATION_NAME_SUFFIXES[Math.floor(this.rng() * STATION_NAME_SUFFIXES.length)];
+    return `${prefix} ${suffix}`;
+  }
+
+  private randomStationType(): StationType {
+    const roll = this.rng();
+    if (roll < 0.4) return StationType.TradePort;
+    if (roll < 0.6) return StationType.MiningOutpost;
+    if (roll < 0.8) return StationType.ResearchLab;
+    return StationType.FreePort;
   }
 
   private generateBodies(systemId: string, starClass: StarClass): CelestialBodyData[] {

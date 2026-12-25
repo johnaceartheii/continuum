@@ -4,6 +4,7 @@ export interface SaveState {
   playerPosition: { x: number; y: number; z: number };
   playerRotation: { x: number; y: number; z: number };
   credits: number;
+  cargo: Record<string, number>;
   hull: number;
   shield: number;
   visitedSystems: string[];
