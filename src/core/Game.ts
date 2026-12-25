@@ -1,0 +1,383 @@
+import * as THREE from 'three';
+import { Input } from './Input';
+import { SaveSystem } from './Save';
+import { GalaxyGraph, StarSystem, CelestialBodyData, BodyType, Biome } from '../galaxy/GalaxyGraph';
+import { GalaxyMapUI } from '../galaxy/GalaxyMapUI';
+import { StarSystemRenderer } from '../space/StarSystemRenderer';
+import { Ship } from '../space/Ship';
+import { PlanetSurface } from '../planet/PlanetSurface';
+import { HUD } from '../ui/HUD';
+
+type GameMode = 'flight' | 'map' | 'ftl_charge' | 'ftl_jump' | 'surface';
+
+export class Game {
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private input: Input;
+  private hud: HUD;
+  private galaxy: GalaxyGraph;
+  private systemRenderer: StarSystemRenderer;
+  private ship: Ship;
+  private galaxyMap: GalaxyMapUI;
+  private planetSurface: PlanetSurface;
+  private landedBody: CelestialBodyData | null = null;
+
+  private mode: GameMode = 'flight';
+  private currentSystem: StarSystem;
+  private clock = new THREE.Clock();
+
+  // FTL state
+  private ftlChargeTime = 3.0;
+  private ftlChargeProgress = 0;
+  private ftlCooldown = 5.0;
+  private ftlCooldownTimer = 0;
+  private ftlJumpDuration = 2.0;
+  private ftlJumpTimer = 0;
+  private ftlTargetSystem: StarSystem | null = null;
+
+  // Camera shake during FTL
+  private cameraShake = 0;
+
+  constructor(container: HTMLElement) {
+    // Renderer
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.2;
+    container.appendChild(this.renderer.domElement);
+
+    // Scene
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x000005);
+
+    // Camera
+    this.camera = new THREE.PerspectiveCamera(
+      70,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      20000,
+    );
+
+    // Core systems
+    this.input = new Input(this.renderer.domElement);
+    this.hud = new HUD();
+    this.galaxy = new GalaxyGraph(1337);
+    this.systemRenderer = new StarSystemRenderer(this.scene, this.galaxy);
+    this.ship = new Ship(this.scene);
+    this.planetSurface = new PlanetSurface(this.scene);
+
+    // Starting system
+    const systems = this.galaxy.getAllSystems();
+    this.currentSystem = systems[0];
+    this.galaxy.discoverSystem(this.currentSystem.id);
+
+    // Galaxy map UI
+    this.galaxyMap = new GalaxyMapUI(this.galaxy, this.currentSystem.id);
+    this.galaxyMap.setOnSelect((systemId) => this.onMapSelect(systemId));
+
+    // Load system
+    this.systemRenderer.loadSystem(this.currentSystem);
+    this.hud.setSystem(this.currentSystem.name);
+
+    // Events
+    window.addEventListener('resize', () => this.onResize());
+    window.addEventListener('keydown', (e) => this.onKeyDown(e));
+
+    // Hide loading screen
+    const loading = document.getElementById('loading');
+    if (loading) loading.style.display = 'none';
+
+    this.hud.showMessage(`Welcome to ${this.currentSystem.name}`, 4000);
+  }
+
+  private onResize(): void {
+    this.camera.aspect = window.innerWidth / window.innerHeight;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (e.code === 'KeyM' || e.code === 'Escape') {
+      if (this.mode === 'flight') {
+        this.openMap();
+      } else if (this.mode === 'map') {
+        this.closeMap();
+      } else if (this.mode === 'surface') {
+        // Escape opens map only from flight; on surface, Escape does nothing special
+      }
+    }
+    if (e.code === 'KeyJ' && this.mode === 'flight' && this.ftlCooldownTimer <= 0) {
+      this.tryFTLJump();
+    }
+    if (e.code === 'KeyL' && this.mode === 'flight') {
+      this.tryLand();
+    }
+    if (e.code === 'KeyT' && this.mode === 'surface') {
+      this.takeOff();
+    }
+    if (e.code === 'KeyP') {
+      this.saveGame();
+    }
+  }
+
+  private tryLand(): void {
+    // Find the nearest landable body
+    const shipPos = this.ship.getPosition();
+    let nearestBody: CelestialBodyData | null = null;
+    let minDist = Infinity;
+
+    for (const body of this.currentSystem.bodies) {
+      if (!body.hasLandableSurface || body.type === BodyType.Star) continue;
+      const bodyPos = this.systemRenderer.getBodyWorldPosition(body.id);
+      if (!bodyPos) continue;
+      const dist = shipPos.distanceTo(bodyPos);
+      // Must be within landing range (body radius * 5)
+      if (dist < body.radius * 5 && dist < minDist) {
+        minDist = dist;
+        nearestBody = body;
+      }
+    }
+
+    if (nearestBody) {
+      this.landedBody = nearestBody;
+      this.mode = 'surface';
+      this.systemRenderer.getGroup().visible = false;
+      this.ship.getObject().visible = false;
+      this.planetSurface.loadPlanet(
+        nearestBody.biome ?? Biome.Barren,
+        nearestBody.id.length * 7919,
+      );
+      this.hud.setSystem(`${nearestBody.name} — Surface`);
+      this.hud.showMessage(`Landed on ${nearestBody.name}. Press T to take off.`, 5000);
+      this.input.exitPointerLock();
+    } else {
+      this.hud.showMessage('No landable body in range. Fly closer to a planet or moon.');
+    }
+  }
+
+  private takeOff(): void {
+    if (!this.landedBody) return;
+    this.mode = 'flight';
+    this.planetSurface.clear();
+    this.systemRenderer.getGroup().visible = true;
+    this.ship.getObject().visible = true;
+
+    // Place ship above the body
+    const bodyPos = this.systemRenderer.getBodyWorldPosition(this.landedBody.id);
+    if (bodyPos) {
+      const above = bodyPos.clone().add(new THREE.Vector3(0, this.landedBody.radius + 50, 0));
+      this.ship.setPosition(above);
+    }
+
+    this.hud.setSystem(this.currentSystem.name);
+    this.hud.showMessage(`Launched from ${this.landedBody.name}`);
+    this.landedBody = null;
+  }
+
+  private openMap(): void {
+    this.mode = 'map';
+    this.galaxyMap.show();
+    this.input.exitPointerLock();
+  }
+
+  private closeMap(): void {
+    this.mode = 'flight';
+    this.galaxyMap.hide();
+  }
+
+  private onMapSelect(systemId: string): void {
+    const target = this.galaxy.getSystem(systemId);
+    if (!target) return;
+
+    if (systemId === this.currentSystem.id) {
+      this.hud.showMessage('You are already in this system');
+      return;
+    }
+
+    if (this.galaxyMap.canJumpTo(systemId)) {
+      this.hud.showMessage(`Course set: ${target.name} — Press J to jump`);
+      this.ftlTargetSystem = target;
+    } else {
+      this.hud.showMessage(`${target.name} is not adjacent. Plot a course through linked systems.`);
+      this.ftlTargetSystem = null;
+    }
+  }
+
+  private tryFTLJump(): void {
+    if (!this.ftlTargetSystem) {
+      this.hud.showMessage('No destination set. Open galaxy map (M) and select a connected system.');
+      return;
+    }
+    this.mode = 'ftl_charge';
+    this.ftlChargeProgress = 0;
+    this.hud.setFTL('CHARGING', 0);
+    this.hud.showMessage(`FTL charge initiated → ${this.ftlTargetSystem.name}`);
+  }
+
+  private updateFTL(deltaTime: number): void {
+    if (this.mode === 'ftl_charge') {
+      this.ftlChargeProgress += deltaTime / this.ftlChargeTime;
+      this.hud.setFTL('CHARGING', Math.min(1, this.ftlChargeProgress));
+
+      // Camera vibration during charge
+      this.cameraShake = this.ftlChargeProgress * 0.5;
+
+      if (this.ftlChargeProgress >= 1) {
+        this.mode = 'ftl_jump';
+        this.ftlJumpTimer = 0;
+        this.hud.setFTL('JUMP');
+      }
+    } else if (this.mode === 'ftl_jump') {
+      this.ftlJumpTimer += deltaTime;
+      const t = this.ftlJumpTimer / this.ftlJumpDuration;
+      this.cameraShake = Math.max(0, 1 - t) * 2;
+
+      // Starfield stretch effect
+      const starfield = this.scene.children.find(
+        (c) => c instanceof THREE.Points,
+      ) as THREE.Points | undefined;
+      if (starfield) {
+        const material = starfield.material as THREE.PointsMaterial;
+        material.size = 3 + t * 20;
+      }
+
+      if (t >= 1) {
+        this.completeJump();
+      }
+    }
+
+    if (this.ftlCooldownTimer > 0) {
+      this.ftlCooldownTimer -= deltaTime;
+      this.hud.setFTL('COOLDOWN', 1 - this.ftlCooldownTimer / this.ftlCooldown);
+      if (this.ftlCooldownTimer <= 0) {
+        this.hud.setFTL('READY');
+      }
+    }
+  }
+
+  private completeJump(): void {
+    if (!this.ftlTargetSystem) return;
+
+    // Reset starfield size
+    const starfield = this.scene.children.find(
+      (c) => c instanceof THREE.Points,
+    ) as THREE.Points | undefined;
+    if (starfield) {
+      (starfield.material as THREE.PointsMaterial).size = 3;
+    }
+
+    // Switch systems
+    this.currentSystem = this.ftlTargetSystem;
+    this.galaxy.discoverSystem(this.currentSystem.id);
+    this.systemRenderer.loadSystem(this.currentSystem);
+    this.hud.setSystem(this.currentSystem.name);
+    this.galaxyMap.setCurrentSystem(this.currentSystem.id);
+
+    // Reset ship position near the star
+    this.ship.setPosition(new THREE.Vector3(0, 0, 800));
+
+    this.mode = 'flight';
+    this.ftlTargetSystem = null;
+    this.ftlChargeProgress = 0;
+    this.cameraShake = 0;
+    this.ftlCooldownTimer = this.ftlCooldown;
+    this.hud.setFTL('COOLDOWN', 0);
+    this.hud.showMessage(`Arrived: ${this.currentSystem.name}`, 4000);
+
+    this.saveGame();
+  }
+
+  private updateCamera(deltaTime: number): void {
+    const shipObj = this.ship.getObject();
+
+    if (this.mode === 'surface') {
+      // First-person camera on surface is handled by PlanetSurface
+      return;
+    }
+
+    if (this.mode === 'ftl_jump') {
+      // Wild camera during jump
+      const t = this.ftlJumpTimer / this.ftlJumpDuration;
+      this.camera.position.copy(shipObj.position);
+      this.camera.position.x += (Math.random() - 0.5) * this.cameraShake * 10;
+      this.camera.position.y += (Math.random() - 0.5) * this.cameraShake * 10;
+      this.camera.position.z += (Math.random() - 0.5) * this.cameraShake * 10;
+      this.camera.quaternion.copy(shipObj.quaternion);
+      this.camera.rotateZ(t * Math.PI * 4); // Spin during jump
+    } else {
+      // Chase camera behind ship
+      const offset = new THREE.Vector3(0, 3, 15);
+      offset.applyQuaternion(shipObj.quaternion);
+      const targetPos = shipObj.position.clone().add(offset);
+
+      // Smooth camera follow
+      this.camera.position.lerp(targetPos, 1 - Math.pow(0.001, deltaTime));
+      this.camera.quaternion.slerp(shipObj.quaternion, 1 - Math.pow(0.001, deltaTime));
+
+      // Charge vibration
+      if (this.mode === 'ftl_charge') {
+        this.camera.position.x += (Math.random() - 0.5) * this.cameraShake;
+        this.camera.position.y += (Math.random() - 0.5) * this.cameraShake;
+      }
+    }
+  }
+
+  private updateHUD(): void {
+    this.hud.setVelocity(this.ship.getSpeed());
+    this.hud.setHull(this.ship.hull);
+    this.hud.setShield(this.ship.shield);
+  }
+
+  private saveGame(): void {
+    const pos = this.ship.getPosition();
+    const rot = this.ship.getObject().rotation;
+    SaveSystem.save({
+      currentSystemId: this.currentSystem.id,
+      playerPosition: { x: pos.x, y: pos.y, z: pos.z },
+      playerRotation: { x: rot.x, y: rot.y, z: rot.z },
+      credits: 1000,
+      hull: this.ship.hull,
+      shield: this.ship.shield,
+      visitedSystems: this.galaxy.getAllSystems()
+        .filter((s) => s.discovered)
+        .map((s) => s.id),
+    });
+    this.hud.showMessage('Game saved');
+  }
+
+  start(): void {
+    this.clock.start();
+    this.renderer.setAnimationLoop(() => this.loop());
+  }
+
+  private loop(): void {
+    const deltaTime = Math.min(this.clock.getDelta(), 0.1);
+
+    if (this.mode === 'flight') {
+      this.ship.update(deltaTime, this.input);
+    } else if (this.mode === 'surface') {
+      this.planetSurface.update(deltaTime, this.input, this.camera);
+    }
+
+    if (this.mode !== 'surface') {
+      this.systemRenderer.update(deltaTime);
+    }
+    this.updateFTL(deltaTime);
+    this.updateCamera(deltaTime);
+    this.updateHUD();
+
+    if (this.mode === 'map') {
+      this.galaxyMap.draw();
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  dispose(): void {
+    this.systemRenderer.dispose();
+    this.planetSurface.dispose();
+    this.renderer.dispose();
+  }
+}

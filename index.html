@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CONTINUUM</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { overflow: hidden; background: #000; font-family: 'Segoe UI', system-ui, sans-serif; }
+    #app { width: 100vw; height: 100vh; }
+    canvas { display: block; }
+    #hud {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      pointer-events: none;
+      color: #4af;
+      font-family: 'Courier New', monospace;
+    }
+    .hud-element {
+      position: absolute;
+      padding: 8px 12px;
+      background: rgba(0, 20, 40, 0.6);
+      border: 1px solid rgba(68, 170, 255, 0.3);
+      border-radius: 4px;
+    }
+    #hud-top-left { top: 16px; left: 16px; }
+    #hud-top-right { top: 16px; right: 16px; text-align: right; }
+    #hud-bottom-left { bottom: 16px; left: 16px; }
+    #hud-bottom-right { bottom: 16px; right: 16px; text-align: right; }
+    #hud-center {
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+    }
+    .hud-label { font-size: 10px; opacity: 0.7; text-transform: uppercase; letter-spacing: 1px; }
+    .hud-value { font-size: 18px; font-weight: bold; }
+    #galaxy-map {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 80vw; height: 80vh;
+      background: rgba(0, 10, 20, 0.95);
+      border: 2px solid rgba(68, 170, 255, 0.5);
+      border-radius: 8px;
+      display: none;
+      pointer-events: auto;
+    }
+    #galaxy-map.active { display: block; }
+    #galaxy-map canvas { width: 100%; height: 100%; }
+    #map-title {
+      position: absolute;
+      top: 16px; left: 50%;
+      transform: translateX(-50%);
+      font-size: 14px;
+      letter-spacing: 4px;
+      color: #4af;
+    }
+    #map-hint {
+      position: absolute;
+      bottom: 16px; left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      color: rgba(68, 170, 255, 0.6);
+    }
+    #loading {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      color: #4af;
+      font-size: 14px;
+      letter-spacing: 2px;
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="hud">
+    <div id="hud-top-left" class="hud-element">
+      <div class="hud-label">System</div>
+      <div class="hud-value" id="hud-system">—</div>
+    </div>
+    <div id="hud-top-right" class="hud-element">
+      <div class="hud-label">Velocity</div>
+      <div class="hud-value" id="hud-velocity">0 m/s</div>
+    </div>
+    <div id="hud-bottom-left" class="hud-element">
+      <div class="hud-label">Hull</div>
+      <div class="hud-value" id="hud-hull">100%</div>
+      <div class="hud-label" style="margin-top:8px">Shield</div>
+      <div class="hud-value" id="hud-shield">100%</div>
+    </div>
+    <div id="hud-bottom-right" class="hud-element">
+      <div class="hud-label">FTL Drive</div>
+      <div class="hud-value" id="hud-ftl">READY</div>
+    </div>
+    <div id="hud-center" class="hud-element" style="display:none"></div>
+    <div id="hud-controls" class="hud-element" style="top: 50%; left: 16px; transform: translateY(-50%); font-size: 10px; line-height: 1.6;">
+      <div class="hud-label">Controls</div>
+      <div>WASD — Pitch/Yaw · Q/E — Roll</div>
+      <div>Space — Thrust · Shift — Boost</div>
+      <div>Mouse — Steer (click to lock)</div>
+      <div>M — Galaxy Map · J — FTL Jump</div>
+      <div>L — Land · T — Take Off</div>
+      <div>P — Save</div>
+    </div>
+  </div>
+  <div id="galaxy-map">
+    <div id="map-title">GALAXY MAP</div>
+    <canvas id="map-canvas"></canvas>
+    <div id="map-hint">Click a system to set course · Press M or ESC to close</div>
+  </div>
+  <div id="loading">INITIALIZING CONTINUUM…</div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
