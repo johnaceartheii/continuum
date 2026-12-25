@@ -13,6 +13,7 @@ export class StarSystemRenderer {
   private starLight?: THREE.PointLight;
   private bodies: BodyMesh[] = [];
   private starfield: THREE.Points;
+  private stationMesh?: THREE.Group;
 
   constructor(
     private scene: THREE.Scene,
@@ -130,7 +131,87 @@ export class StarSystemRenderer {
       this.group.add(orbitLine);
     }
 
+    // Create station if the system has one
+    if (system.station) {
+      this.stationMesh = this.createStationMesh(system.station);
+      this.stationMesh.position.set(
+        system.station.position.x,
+        system.station.position.y,
+        system.station.position.z,
+      );
+      this.group.add(this.stationMesh);
+    }
+
     this.scene.add(this.group);
+  }
+
+  private createStationMesh(station: { radius: number; type: string }): THREE.Group {
+    const g = new THREE.Group();
+    const r = station.radius;
+
+    // Main habitat ring
+    const ringGeo = new THREE.TorusGeometry(r, r * 0.15, 16, 32);
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: 0x8899aa,
+      metalness: 0.8,
+      roughness: 0.3,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = Math.PI / 2;
+    g.add(ring);
+
+    // Central spindle
+    const spindleGeo = new THREE.CylinderGeometry(r * 0.2, r * 0.3, r * 2.5, 8);
+    const spindleMat = new THREE.MeshStandardMaterial({
+      color: 0x667788,
+      metalness: 0.7,
+      roughness: 0.4,
+    });
+    const spindle = new THREE.Mesh(spindleGeo, spindleMat);
+    g.add(spindle);
+
+    // Docking arms
+    const armCount = 4;
+    for (let i = 0; i < armCount; i++) {
+      const angle = (i / armCount) * Math.PI * 2;
+      const armGeo = new THREE.BoxGeometry(r * 0.8, r * 0.1, r * 0.15);
+      const arm = new THREE.Mesh(armGeo, spindleMat);
+      arm.position.set(Math.cos(angle) * r * 0.6, 0, Math.sin(angle) * r * 0.6);
+      arm.rotation.y = -angle;
+      g.add(arm);
+    }
+
+    // Navigation lights
+    const lightColors = [0xff4444, 0x44ff44, 0x4444ff, 0xffff44];
+    for (let i = 0; i < 4; i++) {
+      const angle = (i / 4) * Math.PI * 2;
+      const lightGeo = new THREE.SphereGeometry(r * 0.05, 8, 8);
+      const lightMat = new THREE.MeshBasicMaterial({ color: lightColors[i] });
+      const light = new THREE.Mesh(lightGeo, lightMat);
+      light.position.set(Math.cos(angle) * r, r * 0.2, Math.sin(angle) * r);
+      g.add(light);
+
+      const pointLight = new THREE.PointLight(lightColors[i], 0.5, r * 3);
+      pointLight.position.copy(light.position);
+      g.add(pointLight);
+    }
+
+    // Station type indicator color
+    const typeColors: Record<string, number> = {
+      trade_port: 0x44aaff,
+      mining_outpost: 0xffaa44,
+      research_lab: 0xaa44ff,
+      free_port: 0x44ff88,
+    };
+    const beaconGeo = new THREE.SphereGeometry(r * 0.1, 8, 8);
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: typeColors[station.type] ?? 0xffffff,
+    });
+    const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+    beacon.position.y = r * 1.5;
+    g.add(beacon);
+
+    return g;
   }
 
   private createBodyMaterial(data: CelestialBodyData): THREE.Material {
@@ -200,6 +281,11 @@ export class StarSystemRenderer {
 
     // Slow starfield rotation for parallax
     this.starfield.rotation.y += deltaTime * 0.001;
+
+    // Rotate station ring
+    if (this.stationMesh) {
+      this.stationMesh.rotation.y += deltaTime * 0.05;
+    }
   }
 
   getBodyWorldPosition(bodyId: string): THREE.Vector3 | null {
@@ -210,6 +296,11 @@ export class StarSystemRenderer {
 
   getStarPosition(): THREE.Vector3 {
     return new THREE.Vector3(0, 0, 0);
+  }
+
+  getStationWorldPosition(): THREE.Vector3 | null {
+    if (!this.stationMesh) return null;
+    return this.stationMesh.position.clone();
   }
 
   getGroup(): THREE.Group {
@@ -232,6 +323,7 @@ export class StarSystemRenderer {
     this.bodies = [];
     this.starMesh = undefined;
     this.starLight = undefined;
+    this.stationMesh = undefined;
   }
 
   dispose(): void {

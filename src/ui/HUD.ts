@@ -4,6 +4,7 @@ export class HUD {
   private hullEl: HTMLElement;
   private shieldEl: HTMLElement;
   private ftlEl: HTMLElement;
+  private creditsEl: HTMLElement;
   private messageEl: HTMLElement;
   private messageTimeout: number | null = null;
 
@@ -13,6 +14,7 @@ export class HUD {
     this.hullEl = document.getElementById('hud-hull')!;
     this.shieldEl = document.getElementById('hud-shield')!;
     this.ftlEl = document.getElementById('hud-ftl')!;
+    this.creditsEl = document.getElementById('hud-credits')!;
     this.messageEl = document.getElementById('hud-center')!;
   }
 
@@ -22,6 +24,10 @@ export class HUD {
 
   setVelocity(speed: number): void {
     this.velocityEl.textContent = `${Math.round(speed)} m/s`;
+  }
+
+  setCredits(credits: number): void {
+    this.creditsEl.textContent = `${credits.toLocaleString()} cr`;
   }
 
   setHull(value: number): void {

@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { Input } from './Input';
 import { SaveSystem } from './Save';
-import { GalaxyGraph, StarSystem, CelestialBodyData, BodyType, Biome } from '../galaxy/GalaxyGraph';
+import { GalaxyGraph, StarSystem, CelestialBodyData, BodyType, Biome, StationData } from '../galaxy/GalaxyGraph';
 import { GalaxyMapUI } from '../galaxy/GalaxyMapUI';
 import { StarSystemRenderer } from '../space/StarSystemRenderer';
 import { Ship } from '../space/Ship';
 import { PlanetSurface } from '../planet/PlanetSurface';
 import { HUD } from '../ui/HUD';
+import { Trader } from '../economy/Trader';
+import { StationMarket } from '../economy/Market';
+import { StationUI } from '../ui/StationUI';
 
-type GameMode = 'flight' | 'map' | 'ftl_charge' | 'ftl_jump' | 'surface';
+type GameMode = 'flight' | 'map' | 'ftl_charge' | 'ftl_jump' | 'surface' | 'docked';
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -22,6 +25,10 @@ export class Game {
   private galaxyMap: GalaxyMapUI;
   private planetSurface: PlanetSurface;
   private landedBody: CelestialBodyData | null = null;
+  private trader: Trader;
+  private stationUI: StationUI;
+  private dockedStation: StationData | null = null;
+  private stationMarkets = new Map<string, StationMarket>();
 
   private mode: GameMode = 'flight';
   private currentSystem: StarSystem;
@@ -67,6 +74,11 @@ export class Game {
     this.systemRenderer = new StarSystemRenderer(this.scene, this.galaxy);
     this.ship = new Ship(this.scene);
     this.planetSurface = new PlanetSurface(this.scene);
+    this.trader = new Trader(1000, 100);
+    this.stationUI = new StationUI(this.trader, {
+      onUndock: () => this.undock(),
+      onTrade: (msg) => this.hud.showMessage(msg),
+    });
 
     // Starting system
     const systems = this.galaxy.getAllSystems();
@@ -80,6 +92,7 @@ export class Game {
     // Load system
     this.systemRenderer.loadSystem(this.currentSystem);
     this.hud.setSystem(this.currentSystem.name);
+    this.hud.setCredits(this.trader.getCredits());
 
     // Events
     window.addEventListener('resize', () => this.onResize());
@@ -89,7 +102,39 @@ export class Game {
     const loading = document.getElementById('loading');
     if (loading) loading.style.display = 'none';
 
+    // Try to load saved game
+    this.loadGame();
+
     this.hud.showMessage(`Welcome to ${this.currentSystem.name}`, 4000);
+  }
+
+  private loadGame(): void {
+    const save = SaveSystem.load();
+    if (!save) return;
+
+    const system = this.galaxy.getSystem(save.currentSystemId);
+    if (system) {
+      this.currentSystem = system;
+      this.systemRenderer.loadSystem(system);
+      this.hud.setSystem(system.name);
+      this.galaxyMap.setCurrentSystem(system.id);
+      this.ship.setPosition(new THREE.Vector3(
+        save.playerPosition.x,
+        save.playerPosition.y,
+        save.playerPosition.z,
+      ));
+    }
+
+    this.trader.deserialize({ credits: save.credits, cargo: save.cargo });
+    this.ship.hull = save.hull;
+    this.ship.shield = save.shield;
+
+    for (const systemId of save.visitedSystems) {
+      this.galaxy.discoverSystem(systemId);
+    }
+
+    this.hud.setCredits(this.trader.getCredits());
+    this.hud.showMessage('Save loaded', 2000);
   }
 
   private onResize(): void {
@@ -104,8 +149,8 @@ export class Game {
         this.openMap();
       } else if (this.mode === 'map') {
         this.closeMap();
-      } else if (this.mode === 'surface') {
-        // Escape opens map only from flight; on surface, Escape does nothing special
+      } else if (this.mode === 'docked') {
+        this.undock();
       }
     }
     if (e.code === 'KeyJ' && this.mode === 'flight' && this.ftlCooldownTimer <= 0) {
@@ -114,12 +159,67 @@ export class Game {
     if (e.code === 'KeyL' && this.mode === 'flight') {
       this.tryLand();
     }
+    if (e.code === 'KeyK' && this.mode === 'flight') {
+      this.tryDock();
+    }
     if (e.code === 'KeyT' && this.mode === 'surface') {
       this.takeOff();
+    }
+    if (e.code === 'KeyU' && this.mode === 'docked') {
+      this.undock();
     }
     if (e.code === 'KeyP') {
       this.saveGame();
     }
+  }
+
+  private tryDock(): void {
+    if (!this.currentSystem.station) {
+      this.hud.showMessage('No station in this system');
+      return;
+    }
+
+    const shipPos = this.ship.getPosition();
+    const stationPos = this.systemRenderer.getStationWorldPosition();
+    if (!stationPos) return;
+
+    const dist = shipPos.distanceTo(stationPos);
+    const dockRange = this.currentSystem.station.radius * 4;
+
+    if (dist <= dockRange) {
+      this.dock();
+    } else {
+      this.hud.showMessage(`Station out of range. Fly within ${Math.round(dockRange)}m of the station.`);
+    }
+  }
+
+  private dock(): void {
+    if (!this.currentSystem.station) return;
+
+    this.mode = 'docked';
+    this.dockedStation = this.currentSystem.station;
+    this.input.exitPointerLock();
+
+    // Get or create market for this station
+    const stationId = this.dockedStation.id;
+    let market = this.stationMarkets.get(stationId);
+    if (!market) {
+      market = new StationMarket(stationId, this.currentSystem.id);
+      this.stationMarkets.set(stationId, market);
+    }
+
+    this.stationUI.show(market, this.dockedStation.name, this.currentSystem.name);
+    this.hud.showMessage(`Docked at ${this.dockedStation.name}`);
+  }
+
+  private undock(): void {
+    if (this.mode !== 'docked') return;
+
+    this.stationUI.hide();
+    this.mode = 'flight';
+    this.hud.showMessage(`Undocked from ${this.dockedStation?.name ?? 'station'}`);
+    this.dockedStation = null;
+    this.hud.setCredits(this.trader.getCredits());
   }
 
   private tryLand(): void {
@@ -292,8 +392,9 @@ export class Game {
   private updateCamera(deltaTime: number): void {
     const shipObj = this.ship.getObject();
 
-    if (this.mode === 'surface') {
+    if (this.mode === 'surface' || this.mode === 'docked') {
       // First-person camera on surface is handled by PlanetSurface
+      // Docked mode keeps the last camera position
       return;
     }
 
@@ -328,16 +429,19 @@ export class Game {
     this.hud.setVelocity(this.ship.getSpeed());
     this.hud.setHull(this.ship.hull);
     this.hud.setShield(this.ship.shield);
+    this.hud.setCredits(this.trader.getCredits());
   }
 
   private saveGame(): void {
     const pos = this.ship.getPosition();
     const rot = this.ship.getObject().rotation;
+    const traderData = this.trader.serialize();
     SaveSystem.save({
       currentSystemId: this.currentSystem.id,
       playerPosition: { x: pos.x, y: pos.y, z: pos.z },
       playerRotation: { x: rot.x, y: rot.y, z: rot.z },
-      credits: 1000,
+      credits: traderData.credits,
+      cargo: traderData.cargo,
       hull: this.ship.hull,
       shield: this.ship.shield,
       visitedSystems: this.galaxy.getAllSystems()
@@ -360,8 +464,9 @@ export class Game {
     } else if (this.mode === 'surface') {
       this.planetSurface.update(deltaTime, this.input, this.camera);
     }
+    // 'docked' mode: no ship/surface updates, UI handles interaction
 
-    if (this.mode !== 'surface') {
+    if (this.mode !== 'surface' && this.mode !== 'docked') {
       this.systemRenderer.update(deltaTime);
     }
     this.updateFTL(deltaTime);
